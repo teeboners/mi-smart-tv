@@ -165,7 +165,9 @@ function startAndroid() {
 // si el emulador se cierra al encender, se avisa el motivo en vez de esperar los 5 minutos
 function emulatorFailure(log) {
   if (/WHPX: Failed to setup partition/.test(log)) {
-    return 'Windows no dejó encender la TV virtual: la virtualización respondió «acceso denegado». Reinicia el PC y vuelve a abrir Mi Smart TV.';
+    // visto el 2026-12-13 con EA FC abierto: su antitrampas no deja crear máquinas virtuales nuevas (las que ya corrían siguieron)
+    return 'Windows no dejó encender la TV virtual: la virtualización respondió «acceso denegado». Puede pasar con un juego abierto '
+      + 'que tenga antitrampas (como EA FC): ciérralo y vuelve a abrir Mi Smart TV. Si no hay ninguno, reinicia el PC.';
   }
   const errors = log.split(/\r?\n/).filter((l) => /ERROR|FATAL/.test(l)).slice(-3).join('\n');
   return 'La TV virtual se cerró al encender.' + (errors ? `\n${errors}` : '');
