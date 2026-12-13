@@ -55,16 +55,20 @@
   .bar.busy i { width: 35% !important; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
   /* Android dentro de la TV: barra fija arriba y la imagen de la app debajo, sin taparla */
-  #android { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #000; user-select: none; }
+  #android { position: fixed; inset: 0; z-index: 5; background: #000; user-select: none; }
   #android[hidden] { display: none; }
-  .abar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg); }
+  /* la barra flota sobre la imagen y se esconde sola; vuelve al tocar el borde de arriba (.reveal) */
+  .abar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+          background: var(--bg); box-shadow: 0 4px 20px #000a; transform: translateY(-100%); transition: transform .2s; }
+  .abar.show { transform: none; }
+  #android .reveal { position: absolute; top: 0; left: 0; right: 0; height: 8px; z-index: 1; }
   .abar button { height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--tile); color: var(--fg);
                  font: inherit; font-size: 15px; cursor: pointer; }
   .abar button:hover { background: #262b3a; } .abar button:active { background: var(--accent); }
   .abar .dpad { display: flex; gap: 4px; } .abar .dpad button { padding: 0 12px; }
   .abar b { flex: 1; text-align: center; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .abar .danger { background: #5a1d24; } .abar .danger:hover { background: #7a2630; }
-  #screen { flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: none; }
+  #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
 </style>
 </head>
 <body>
@@ -104,9 +108,11 @@
       <button data-k="ok" title="Aceptar">OK</button>
     </span>
     <b id="appName">Android</b>
+    <button data-k="fullscreen" id="fsBtn" title="También con F11">⛶ Pantalla completa</button>
     <button data-k="tv" title="La app sigue abierta">⌂ Volver a la TV</button>
     <button data-k="kill" class="danger">✕ Cerrar app</button>
   </nav>
+  <div class="reveal"></div>
   <canvas id="screen"></canvas>
 </section>
 
@@ -230,7 +236,7 @@
     toast('Abriendo ' + tile.dataset.label + '…', 600000);
     try {
       await window.tv.launch(tile.dataset.pkg);
-      toast('El mouse toca y desliza · Esc o clic derecho = Atrás · arriba está «Volver a la TV»', 7000);
+      toast('El mouse toca y desliza · Esc o clic derecho = Atrás · lleva el mouse arriba para ver la barra', 7000);
     } catch (error) {
       $('#toast').classList.remove('show');
       $('#launchErrorText').textContent = error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -286,8 +292,9 @@
   // Android dentro de la TV: la imagen llega como video H.264 y se dibuja con WebCodecs; mouse y teclado van a la app
   const android = $('#android'), canvas = $('#screen'), cctx = canvas.getContext('2d');
   let androidOn = false, androidTile = null, decoder = null;
-  window.tv.onAndroidShow(() => { androidOn = true; android.hidden = false; document.activeElement?.blur(); });
+  window.tv.onAndroidShow(() => { androidOn = true; android.hidden = false; document.activeElement?.blur(); showBar(3000); });
   window.tv.onAndroidHide(() => {
+    hideBar();
     androidOn = false;
     android.hidden = true;
     if (decoder && decoder.state !== 'closed') decoder.close();
@@ -353,7 +360,23 @@
   // los botones de la barra no se quedan con el teclado: así Enter y las flechas siguen yendo a la app
   const abar = $('.abar');
   abar.addEventListener('mousedown', (e) => e.preventDefault());
-  abar.addEventListener('click', (e) => { const k = e.target.closest('button')?.dataset.k; if (k) window.tv.androidAction(k); });
+  abar.addEventListener('click', (e) => {
+    const k = e.target.closest('button')?.dataset.k;
+    if (k === 'fullscreen') window.tv.toggleFullscreen();
+    else if (k) window.tv.androidAction(k);
+  });
+  window.tv.onFullscreen((on) => { $('#fsBtn').textContent = on ? '⛶ Salir de pantalla completa' : '⛶ Pantalla completa'; });
+
+  // mientras ves algo la barra se esconde sola; vuelve al llevar el mouse al borde de arriba y se va al salir de ella
+  let barTimer;
+  function hideBar() { clearTimeout(barTimer); abar.classList.remove('show'); }
+  function hideBarLater(ms) {
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => { if (!abar.matches(':hover')) abar.classList.remove('show'); }, ms);
+  }
+  function showBar(ms = 2500) { abar.classList.add('show'); hideBarLater(ms); }
+  $('#android .reveal').addEventListener('pointerenter', () => showBar());
+  abar.addEventListener('pointerleave', () => hideBarLater(800));
 
   form.wallpaper.addEventListener('change', () => {
     const f = form.wallpaper.files[0]; if (!f) return;

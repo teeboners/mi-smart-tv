@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('tv', {
   androidAction: (k) => ipcRenderer.invoke('android:action', k),
   androidInput: (ev) => ipcRenderer.send('android:input', ev),
   androidPaste: () => ipcRenderer.invoke('android:paste'),
+  onFullscreen: (fn) => ipcRenderer.on('fullscreen', (_e, on) => fn(on)),
   onAndroidShow: (fn) => ipcRenderer.on('android:show', () => fn()),
   onAndroidHide: (fn) => ipcRenderer.on('android:hide', () => fn()),
   onAndroidPacket: (fn) => ipcRenderer.on('android:packet', (_e, packet) => fn(packet)),

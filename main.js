@@ -492,6 +492,8 @@ app.whenReady().then(() => {
   win.webContents.on('before-input-event', (_ev, input) => {
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen());
   });
+  // el botón de la barra dice «Pantalla completa» o «Salir de pantalla completa» según el estado real
+  for (const ev of ['enter-full-screen', 'leave-full-screen']) win.on(ev, () => win.webContents.send('fullscreen', win.isFullScreen()));
   win.loadFile('index.html');
   watchDownloads();
   interceptDownloads();

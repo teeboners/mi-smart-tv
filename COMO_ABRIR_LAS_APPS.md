@@ -3,7 +3,7 @@
 1. Cierra la ventana anterior de Mi Smart TV si sigue abierta.
 2. Abre **ABRIR_TV.cmd** con doble clic desde esta carpeta. Prepara el acceso de los procesos aislados de Electron a su propia carpeta y abre la TV.
 3. Espera a que desaparezca «Encendiendo…» y selecciona una app en **Mis apps**. Si acabas de instalarla, usa **Actualizar apps**.
-4. La app se ve dentro de la ventana de la TV. El mouse toca y desliza, la rueda desplaza y escribes con tu teclado (Ctrl+V pega). **Esc** o **clic derecho** = Atrás. La barra de arriba tiene **Atrás**, flechas y **OK**, **Volver a la TV** (la app queda abierta) y **Cerrar app**. Si sales de la app con Atrás, vuelves solo al menú.
+4. La app se ve dentro de la ventana de la TV. El mouse toca y desliza, la rueda desplaza y escribes con tu teclado (Ctrl+V pega). **Esc** o **clic derecho** = Atrás. La barra de arriba tiene **Atrás**, flechas y **OK**, **Pantalla completa** (entrar o salir; también con F11), **Volver a la TV** (la app queda abierta) y **Cerrar app**. Se esconde sola a los pocos segundos para que la imagen use toda la pantalla; para verla de nuevo, lleva el mouse al borde de arriba. Si sales de la app con Atrás, vuelves solo al menú.
 5. **Clic derecho** (o la tecla Menú) sobre una app de **Mis apps** abre su menú: **Abrir**, **Forzar cierre**, **Borrar datos** y **Desinstalar** (estas dos piden confirmación). También muestra su versión.
 
 ## Qué se comprobó
