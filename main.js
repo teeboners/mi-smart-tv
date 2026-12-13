@@ -23,10 +23,12 @@ const run = (cmd) => new Promise((resolve, reject) =>
   exec(cmd, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, out, errOut) => err ? reject(new Error(errOut || err.message)) : resolve(out.trim())));
 const adb = (args) => run(`"${ADB}" -s ${SERIAL} ${args}`);
 const adbArgs = createAdb(ADB, SERIAL);
+// consultas de estado con límite corto: si Android no responde, la TV no se queda esperando
+const adbQuick = createAdb(ADB, SERIAL, 8000);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function isBooted() {
-  try { return (await adb('shell getprop sys.boot_completed')) === '1'; } catch { return false; }
+  try { return (await adbQuick(['shell', 'getprop', 'sys.boot_completed'])) === '1'; } catch { return false; }
 }
 
 async function ensureAvd() {
@@ -58,7 +60,10 @@ async function scrcpyServer() {
   return found;
 }
 
-const topActivity = () => adb('shell "dumpsys activity activities | grep -m1 topResumedActivity"').catch(() => '');
+// una sola consulta a la vez, compartida: si Android tarda, no se acumulan comandos (llegaron a quedar 117 colgados)
+let topQuery = null;
+const topActivity = () => (topQuery ??= adbQuick(['shell', 'dumpsys activity activities | grep -m1 topResumedActivity'])
+  .catch(() => '').finally(() => { topQuery = null; }));
 let mirror = null, mirrorStarting = null, watch = null;
 function showAndroid() {
   if (!mirrorStarting) mirrorStarting = openMirror().finally(() => { mirrorStarting = null; });
@@ -98,7 +103,7 @@ ipcMain.handle('android:action', async (_e, k) => {
   if (Object.hasOwn(ANDROID_KEYS, k)) return mirror?.key(ANDROID_KEYS[k]);
   if (k === 'kill') {
     const pkg = (await topActivity()).match(/ u\d+ ([\w.]+)\//)?.[1];
-    if (pkg && pkg !== await homePackage()) await adb(`shell am force-stop ${pkg}`).catch(() => {});
+    if (pkg && pkg !== await homePackage()) await adbArgs(['shell', 'am', 'force-stop', pkg]).catch(() => {});
   }
   closeAndroid();
 });
@@ -119,7 +124,8 @@ function watchSystemDialogs() {
 
 // sin caché: el inicio cambia al apagar el de Google TV
 async function homePackage() {
-  const out = await adb('shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME').catch(() => '');
+  const out = await adbQuick(['shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN',
+    '-c', 'android.intent.category.HOME']).catch(() => '');
   return out.split(/\r?\n/).pop().split('/')[0].trim() || null;
 }
 
@@ -138,8 +144,8 @@ function fixAvdInput() {
 // aunque haya teclado físico. Con este no aparece nada y se escribe con el del PC.
 const OWN_KEYBOARD_PKG = 'mismarttv.sinteclado', OWN_KEYBOARD = `${OWN_KEYBOARD_PKG}/.SinTeclado`;
 async function useOwnKeyboard() {
-  if (!(await adb(`shell pm list packages ${OWN_KEYBOARD_PKG}`))) await adb(`install -r "${path.join(__dirname, 'android', 'sin-teclado.apk')}"`);
-  await adb(`shell "ime enable ${OWN_KEYBOARD}; ime set ${OWN_KEYBOARD}"`);
+  if (!(await adbArgs(['shell', 'pm', 'list', 'packages', OWN_KEYBOARD_PKG]))) await adbArgs(['install', '-r', path.join(__dirname, 'android', 'sin-teclado.apk')]);
+  await adbArgs(['shell', `ime enable ${OWN_KEYBOARD}; ime set ${OWN_KEYBOARD}`]);
 }
 
 // lo que pidió el usuario: modo desarrollador, instalar de cualquier origen y Play Protect apagado;
@@ -149,11 +155,11 @@ async function useOwnKeyboard() {
 let unlocked = false;
 const unlockInstalls = async () => {
   unlocked = true;
-  await adb('shell "settings put global development_settings_enabled 1; settings put global package_verifier_enable 0; ' +
+  await adbArgs(['shell', 'settings put global development_settings_enabled 1; settings put global package_verifier_enable 0; ' +
     'settings put global verifier_verify_adb_installs 0; settings put secure install_non_market_apps 1; ' +
     'svc power stayon true; settings put system screen_off_timeout 2147483647; settings put secure sleep_timeout -1; ' +
     'settings put secure attentive_timeout -1; pm disable-user --user 0 com.google.android.tvlauncher; ' +
-    'input keyevent KEYCODE_WAKEUP"').catch(() => {});
+    'input keyevent KEYCODE_WAKEUP']).catch(() => {});
   await useOwnKeyboard().catch(() => {});
 };
 
@@ -216,7 +222,7 @@ async function launchPackage(pkg) {
 
 ipcMain.handle('win:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
 // apagar la TV también apaga Android TV para liberar memoria
-ipcMain.handle('app:quit', async () => { closeAndroid(); await adb('emu kill').catch(() => {}); app.quit(); });
+ipcMain.handle('app:quit', async () => { closeAndroid(); await adbArgs(['emu', 'kill']).catch(() => {}); app.quit(); });
 ipcMain.handle('android:start', () => startAndroid());
 ipcMain.handle('android:launch', (_e, pkg) => {
   if (!/^[\w.]+$/.test(pkg)) throw new Error('Paquete inválido');
@@ -224,11 +230,11 @@ ipcMain.handle('android:launch', (_e, pkg) => {
 });
 ipcMain.handle('android:apps', async () => {
   if (!(await isBooted())) return null; // Android apagado: no es lo mismo que no tener apps
-  const out = await adb('shell pm list packages -3');
+  const out = await adbArgs(['shell', 'pm', 'list', 'packages', '-3']);
   // el teclado vacío es de la TV, no una app para abrir
   const pkgs = out.split(/\r?\n/).map((l) => l.replace('package:', '').trim()).filter((p) => p && p !== OWN_KEYBOARD_PKG).sort();
   // el usuario quiere instalar sin restricciones: toda app suya puede instalar APKs (orígenes desconocidos)
-  await Promise.all(pkgs.map((p) => adb(`shell appops set ${p} REQUEST_INSTALL_PACKAGES allow`).catch(() => {})));
+  await Promise.all(pkgs.map((p) => adbArgs(['shell', 'appops', 'set', p, 'REQUEST_INSTALL_PACKAGES', 'allow']).catch(() => {})));
   const infos = [];
   for (const p of pkgs) infos.push(await appInfo(p).catch(() => ({ pkg: p, label: p.split('.').pop(), img: null })));
   return infos.sort((a, b) => a.label.localeCompare(b.label));
@@ -249,7 +255,7 @@ ipcMain.handle('android:appAction', async (_e, pkg, action) => {
 });
 ipcMain.handle('android:appInfo', async (_e, pkg) => {
   if (!/^[\w.]+$/.test(pkg)) throw new Error('Paquete inválido');
-  const out = await adb(`shell "dumpsys package ${pkg} | grep -m1 versionName"`).catch(() => '');
+  const out = await adbQuick(['shell', `dumpsys package ${pkg} | grep -m1 versionName`]).catch(() => '');
   const version = out.split('=')[1]?.trim();
   return version && version !== 'null' ? version : '';
 });
@@ -258,7 +264,7 @@ ipcMain.handle('android:appInfo', async (_e, pkg) => {
 const APPS_DIR = path.join(app.getPath('userData'), 'apps');
 const AAPT2 = () => { const bt = path.join(SDK, 'build-tools'); return path.join(bt, fs.readdirSync(bt).sort().pop(), 'aapt2.exe'); };
 async function appInfo(pkg) {
-  const remote = (await adb(`shell pm path ${pkg}`)).split(/\r?\n/)[0].replace('package:', '').trim();
+  const remote = (await adbArgs(['shell', 'pm', 'path', pkg])).split(/\r?\n/)[0].replace('package:', '').trim();
   const cacheFile = path.join(APPS_DIR, `${pkg}.json`);
   try { const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); if (c.remote === remote) return c; } catch {}
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'appinfo-'));

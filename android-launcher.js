@@ -2,10 +2,10 @@ const { execFile } = require('node:child_process');
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function createAdb(executable, serial) {
+function createAdb(executable, serial, timeout = 30000) {
   return (args) => new Promise((resolve, reject) => {
     execFile(executable, ['-s', serial, ...args], {
-      windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true, timeout, maxBuffer: 4 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       if (error) reject(new Error([stdout, stderr, error.message].filter(Boolean).join('\n').trim()));
       else resolve(stdout.trim());
