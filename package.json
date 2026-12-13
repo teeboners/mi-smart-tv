@@ -1,0 +1,17 @@
+{
+  "name": "simulador-gtv",
+  "version": "1.0.0",
+  "description": "",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "diagnostico": "node scripts/diagnose-apps.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "electron": "^44.9.2"
+  }
+}

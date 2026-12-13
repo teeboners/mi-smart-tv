@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Control</title>
+<style>
+  body { margin: 0; padding: 10px; background: #0b0d12; color: #f2f3f7; font-family: 'Segoe UI', system-ui, sans-serif;
+         user-select: none; -webkit-app-region: drag; }
+  .pad { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; justify-content: center; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  button { -webkit-app-region: no-drag; height: 52px; border: 0; border-radius: 12px; background: #1a1e29; color: inherit;
+           font-size: 20px; cursor: pointer; }
+  button:hover { background: #2a3040; } button:active { background: #7c5cff; }
+  .ok { background: #7c5cff; font-size: 15px; font-weight: 600; }
+  .row button { font-size: 13px; height: 40px; }
+  .danger { background: #5a1d24; } .danger:hover { background: #7a2630; }
+</style>
+</head>
+<body>
+  <div class="pad">
+    <span></span><button data-k="up" title="Arriba">▲</button><span></span>
+    <button data-k="left" title="Izquierda">◀</button><button class="ok" data-k="ok">OK</button><button data-k="right" title="Derecha">▶</button>
+    <span></span><button data-k="down" title="Abajo">▼</button><span></span>
+  </div>
+  <div class="row">
+    <button data-k="back">↩ Atrás</button><button data-k="home">⌂ Inicio</button>
+    <button data-k="kill" class="danger">✖ Cerrar app</button><button data-k="tv" class="danger">⏏ Volver a la TV</button>
+  </div>
+<script>
+  document.querySelectorAll('button').forEach((b) => b.onclick = () => window.tv.remote(b.dataset.k));
+</script>
+</body>
+</html>

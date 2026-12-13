@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>Simulador GTV</title>
+<style>
+  :root { --accent: #7c5cff; --bg: #0b0d12; --fg: #f2f3f7; --muted: #9aa0b4; --tile: #1a1e29; }
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; color: var(--fg);
+         background: var(--bg) center/cover no-repeat; }
+  body::before { content: ''; position: fixed; inset: 0; background: linear-gradient(180deg, #0008, #000c); z-index: -1; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 32px 64px; }
+  #title { font-size: 28px; font-weight: 600; } #title b { color: var(--accent); }
+  #clock { font-size: 28px; font-variant-numeric: tabular-nums; margin-right: 8px; }
+  .top-right { display: flex; align-items: center; gap: 14px; }
+  .pill { width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--tile); color: var(--fg); font-size: 24px;
+          cursor: pointer; outline: none; transition: transform .15s, box-shadow .15s, background .15s; }
+  .pill:hover { background: #262b3a; }
+  .pill.power:focus, .pill.power:hover { background: #e5484d; }
+  main { padding: 0 64px 40px; height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: none; }
+  h2 { font-size: 18px; color: var(--muted); font-weight: 500; margin: 28px 0 14px; }
+  .row { display: flex; gap: 20px; flex-wrap: wrap; }
+  .tile { width: 220px; height: 124px; border-radius: 14px; background: var(--tile); border: 0; color: var(--fg);
+          font: inherit; font-size: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+          cursor: pointer; transition: transform .15s, box-shadow .15s; outline: none; }
+  .tile .ico { font-size: 38px; }
+  .tile img, .tile .letter { width: 56px; height: 56px; border-radius: 14px; object-fit: contain; }
+  .tile .letter { display: grid; place-items: center; font-size: 28px; font-weight: 700; color: #fff; }
+  .tile small { color: var(--muted); font-size: 12px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .focusable:focus { transform: scale(1.08); box-shadow: 0 0 0 4px var(--accent), 0 12px 40px #0009; }
+  #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: #000d; padding: 14px 28px;
+           border-radius: 30px; border-left: 4px solid var(--accent); opacity: 0; transition: opacity .3s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  .modal { position: fixed; inset: 0; background: #000b; display: none; align-items: center; justify-content: center; }
+  .modal.open { display: flex; }
+  .modal form { background: var(--tile); padding: 36px; border-radius: 18px; display: grid; gap: 14px; width: 440px; }
+  .modal label { color: var(--muted); font-size: 14px; display: grid; gap: 6px; }
+  .modal input, .modal button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #333a4d; background: #0f121a; color: var(--fg); }
+  .modal input[type=color] { height: 46px; padding: 4px; }
+  .modal button { background: var(--accent); border: 0; cursor: pointer; }
+  .modal form.wide { width: min(780px, 92vw); max-height: 82vh; overflow-y: auto; }
+  .modal h3 { margin: 0; font-size: 22px; }
+  .dl-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; padding: 14px; background: #0f121a; border-radius: 12px; }
+  .dl-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dl-row .st { color: var(--muted); font-size: 14px; grid-column: 1; }
+  .dl-row .st.err { color: #ff8a8a; } .dl-row .st.ok { color: #6ee7a0; }
+  .dl-row .acts { grid-column: 2; grid-row: 1 / span 3; display: flex; gap: 8px; }
+  .dl-row .acts button { padding: 8px 12px; font-size: 14px; }
+  .dl-row .acts button.del { background: #2a2f3d; }
+  .bar { grid-column: 1; height: 6px; background: #262b3a; border-radius: 3px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  .bar.busy i { width: 35% !important; animation: slide 1.2s infinite ease-in-out; }
+  @keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
+</style>
+</head>
+<body>
+<header>
+  <div id="title"></div>
+  <div class="top-right">
+    <div id="clock"></div>
+    <button class="pill focusable" data-action="fullscreen" title="Pantalla completa (F11)">⛶</button>
+    <button class="pill focusable power" data-action="quit" title="Apagar">⏻</button>
+  </div>
+</header>
+<main>
+  <h2>Destacado</h2>
+  <div class="row">
+    <button class="tile focusable" data-action="dl"><span class="ico">⬇️</span>Downloader<small>Código o link → se instala solo</small></button>
+    <button class="tile focusable" data-action="downloads"><span class="ico">📂</span>Mis descargas<small>Progreso y archivos</small></button>
+    <button class="tile focusable" data-web="https://www.youtube.com/tv" data-tv><span class="ico">📺</span>YouTube</button>
+    <button class="tile focusable" data-web="https://www.google.com"><span class="ico">🌐</span>Navegador<small>Lo que bajes se instala solo</small></button>
+    <button class="tile focusable" data-web="https://www.twitch.tv"><span class="ico">🎮</span>Twitch</button>
+  </div>
+  <h2>Mis apps</h2>
+  <div class="row" id="apps"></div>
+  <h2>Sistema</h2>
+  <div class="row">
+    <button class="tile focusable" data-action="apk"><span class="ico">📦</span>Instalar desde la PC<small>.apk .apkm .xapk .apks</small></button>
+    <button class="tile focusable" data-action="refresh"><span class="ico">🔄</span>Actualizar apps</button>
+    <button class="tile focusable" data-action="settings"><span class="ico">⚙️</span>Personalizar</button>
+  </div>
+</main>
+
+<div id="dl" class="modal">
+  <form>
+    <label>Código o link de la app <input class="focusable" name="url" placeholder="Ej: 12345 o https://sitio.com/app.apk" autocomplete="off"></label>
+    <button class="focusable" type="submit">⬇️ Descargar e instalar</button>
+    <small style="color:var(--muted)">Si el link es una página web, se abre y lo que descargues ahí se instala solo.</small>
+  </form>
+</div>
+<div id="downloads" class="modal">
+  <form class="wide">
+    <h3>📂 Mis descargas</h3>
+    <div id="dlList" style="display:grid; gap:10px"></div>
+    <button class="focusable" type="button" name="folder">Abrir carpeta en la PC</button>
+  </form>
+</div>
+<div id="settings" class="modal">
+  <form>
+    <label>Nombre de tu TV <input class="focusable" name="name"></label>
+    <label>Color de acento <input class="focusable" name="accent" type="color"></label>
+    <label>Fondo de pantalla <input class="focusable" name="wallpaper" type="file" accept="image/*"></label>
+    <button class="focusable" type="button" name="clearWall">Quitar fondo</button>
+    <button class="focusable" type="submit">Guardar</button>
+  </form>
+</div>
+<div id="toast"></div>
+<div id="launchError" class="modal">
+  <form class="wide">
+    <h3>No se pudo abrir la app</h3>
+    <p id="launchErrorText" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5"></p>
+    <button class="focusable" type="submit">Volver a mis apps</button>
+  </form>
+</div>
+
+<script src="nav.js"></script>
+<script>
+  const $ = (s) => document.querySelector(s);
+  const settings = $('#settings'), form = $('#settings form');
+
+  // preferencias por usuario; si localStorage falla se usan los valores por defecto
+  const load = () => { try { return JSON.parse(localStorage.getItem('prefs')) || {}; } catch { return {}; } };
+  let prefs = { name: 'Mi Smart TV', accent: '#7c5cff', wallpaper: '', ...load() };
+  function applyPrefs() {
+    const [first, ...rest] = prefs.name.split(' ');
+    $('#title').innerHTML = '';
+    $('#title').append(Object.assign(document.createElement('b'), { textContent: first }), ' ' + rest.join(' '));
+    document.documentElement.style.setProperty('--accent', prefs.accent);
+    document.body.style.backgroundImage = prefs.wallpaper ? `url("${prefs.wallpaper}")` : '';
+  }
+  applyPrefs();
+
+  let toastTimer;
+  function toast(msg, ms = 3500) {
+    $('#toast').textContent = msg; $('#toast').classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('show'), ms);
+  }
+  async function busy(msg, fn) {
+    toast(msg, 600000);
+    try { const r = await fn(); $('#toast').classList.remove('show'); return r; }
+    catch (e) { toast('⚠️ ' + e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 8000); }
+  }
+
+  const tick = () => $('#clock').textContent = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+  tick(); setInterval(tick, 10000);
+
+  async function refreshApps() {
+    const list = await window.tv.apps();
+    $('#apps').replaceChildren(...list.map(({ pkg, label, img }) => {
+      const b = document.createElement('button');
+      b.className = 'tile focusable'; b.dataset.pkg = pkg; b.dataset.label = label;
+      // sin ícono utilizable: inicial con un color fijo por app
+      const ico = img ? Object.assign(document.createElement('img'), { src: img, alt: '' })
+        : Object.assign(document.createElement('span'), { className: 'letter', textContent: label[0].toUpperCase() });
+      if (!img) ico.style.background = `hsl(${[...pkg].reduce((h, c) => h + c.charCodeAt(0), 0) % 360} 55% 45%)`;
+      b.append(ico, label);
+      return b;
+    }));
+    if (!list.length) $('#apps').innerHTML = '<small style="color:var(--muted)">Usa Downloader para instalar apps: aparecerán aquí.</small>';
+  }
+
+  const actions = {
+    dl: () => openModal(dlBox, dlForm.url),
+    downloads: async () => { renderDownloads(await window.tv.listDownloads()); openModal(dlPanel, dlPanel.querySelector('.focusable')); },
+    apk: async () => { const n = await busy('Instalando…', () => window.tv.installApk()); if (n) { toast('✅ Instalado ' + n); refreshApps(); } },
+    fullscreen: () => window.tv.toggleFullscreen(),
+    quit: () => { toast('Apagando…'); window.tv.quit(); },
+    refresh: () => busy('Buscando apps…', refreshApps),
+    settings: () => { form.name.value = prefs.name; form.accent.value = prefs.accent; openModal(settings, form.name); },
+  };
+
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('.tile, .pill'); if (!t) return;
+    if (t.dataset.action) actions[t.dataset.action]();
+    else if (t.dataset.web) window.tv.openWeb(t.dataset.web, 'tv' in t.dataset);
+    else if (t.dataset.pkg) openApp(t);
+  });
+
+  let openingApp = false;
+  async function openApp(tile) {
+    if (openingApp) return;
+    openingApp = true;
+    toast('Abriendo ' + tile.dataset.label + '…', 600000);
+    try {
+      await window.tv.launch(tile.dataset.pkg);
+      toast('🎮 Flechas + Enter · Clic derecho o Esc = Atrás · cierra la ventana para volver', 7000);
+    } catch (error) {
+      $('#toast').classList.remove('show');
+      $('#launchErrorText').textContent = error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      openModal($('#launchError'), $('#launchError button'));
+    } finally { openingApp = false; }
+  }
+  $('#launchError form').addEventListener('submit', (e) => { e.preventDefault(); closeModal(); });
+
+  form.wallpaper.addEventListener('change', () => {
+    const f = form.wallpaper.files[0]; if (!f) return;
+    const r = new FileReader(); r.onload = () => { prefs.wallpaper = r.result; applyPrefs(); }; r.readAsDataURL(f);
+  });
+  form.clearWall.addEventListener('click', () => { prefs.wallpaper = ''; applyPrefs(); });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    prefs.name = form.name.value.trim() || 'Mi Smart TV'; prefs.accent = form.accent.value;
+    try { localStorage.setItem('prefs', JSON.stringify(prefs)); toast('✅ Guardado'); }
+    catch { toast('⚠️ Imagen demasiado grande para guardarla; usa una más ligera'); }
+    applyPrefs(); closeModal();
+  });
+
+  const dlBox = $('#dl'), dlForm = $('#dl form');
+  dlForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const v = dlForm.url.value.trim(); if (!v) return;
+    closeModal();
+    const r = await busy('🔎 Buscando ' + v + '…', () => window.tv.download(v));
+    if (r?.page) toast('🌐 Se abrió la página: lo que descargues ahí se instala solo · Esc para cerrar', 9000);
+    if (r?.name) dlForm.url.value = '';
+  });
+
+  // Mis descargas: se actualiza fila por fila para no perder el foco mientras avanza el progreso
+  const dlPanel = $('#downloads'), dlList = $('#dlList');
+  const mb = (n) => (n / 1e6).toFixed(1) + ' MB';
+  function statusOf(d) {
+    if (d.state === 'descargando') return d.progress >= 0 ? `Descargando… ${Math.round(d.progress * 100)}%` : `Descargando… ${mb(-d.progress)}`;
+    if (d.state === 'instalando') return 'Instalando en tu TV…';
+    if (d.state === 'instalada') return '✅ Instalada · ' + mb(d.size);
+    if (d.state === 'error') return '⚠️ ' + d.error;
+    return (d.app ? 'Lista para instalar · ' : 'Archivo guardado · ') + mb(d.size);
+  }
+  function renderDownloads(list) {
+    const rows = new Map([...dlList.children].filter((r) => r.dataset.name).map((r) => [r.dataset.name, r]));
+    for (const [name, r] of rows) if (!list.some((d) => d.name === name)) r.remove();
+    list.forEach((d) => {
+      let r = rows.get(d.name);
+      if (!r) {
+        r = document.createElement('div'); r.className = 'dl-row'; r.dataset.name = d.name;
+        r.innerHTML = '<b></b><div class="acts"></div><div class="st"></div><div class="bar"><i></i></div>';
+        r.querySelector('b').textContent = d.name;
+        dlList.append(r);
+      }
+      const st = r.querySelector('.st');
+      st.textContent = statusOf(d);
+      st.className = 'st' + (d.state === 'error' ? ' err' : d.state === 'instalada' ? ' ok' : '');
+      const bar = r.querySelector('.bar'), working = d.state === 'descargando' || d.state === 'instalando';
+      bar.style.display = working ? '' : 'none';
+      bar.classList.toggle('busy', d.state === 'instalando' || d.progress < 0);
+      bar.querySelector('i').style.width = d.progress > 0 ? d.progress * 100 + '%' : '0';
+      const acts = r.querySelector('.acts');
+      const want = working ? '' : (d.app && d.size ? 'install,' : '') + 'del';
+      if (acts.dataset.want !== want) { // solo se rehacen los botones si cambian
+        acts.dataset.want = want;
+        acts.replaceChildren(...want.split(',').filter(Boolean).map((k) => Object.assign(document.createElement('button'), {
+          type: 'button', className: 'focusable' + (k === 'del' ? ' del' : ''), textContent: k === 'del' ? '🗑 Borrar' : '📦 Instalar',
+          onclick: () => k === 'del' ? window.tv.deleteDownload(d.name) : window.tv.installDownload(d.name),
+        })));
+      }
+    });
+    if (!list.length && !dlList.querySelector('small')) dlList.innerHTML = '<small style="color:var(--muted)">Todavía no descargaste nada. Usa Downloader o el Navegador.</small>';
+    if (list.length) dlList.querySelector('small')?.remove();
+  }
+  window.tv.onDownloads(renderDownloads);
+  window.tv.onDownloadsOpen(() => { if (!dlPanel.classList.contains('open')) { closeModal(); actions.downloads(); } });
+  dlPanel.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+  dlPanel.querySelector('[name=folder]').addEventListener('click', () => window.tv.openDownloadsFolder());
+
+  let opener = null;
+  function openModal(box, first) { opener = document.activeElement; box.classList.add('open'); first.focus(); }
+  function closeModal() { const m = $('.modal.open'); if (m) m.classList.remove('open'); opener?.focus(); }
+
+  // control remoto: flechas, Enter, Esc
+  const dirs = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  document.addEventListener('keydown', (e) => {
+    const modal = $('.modal.open');
+    if (e.key === 'Escape' && modal) return closeModal();
+    const dir = dirs[e.key]; if (!dir) return;
+    if (e.target.matches('input:not([type=file]):not([type=color])') && (dir === 'left' || dir === 'right')) return;
+    const items = [...(modal ? modal.querySelectorAll('.focusable') : document.querySelectorAll('header .focusable, main .focusable'))];
+    const rects = items.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+    const cur = Math.max(0, items.indexOf(document.activeElement));
+    e.preventDefault();
+    const next = items[document.activeElement === items[cur] ? nextIndex(rects, cur, dir) : 0];
+    next.focus(); next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+
+  document.querySelector('.focusable').focus();
+  window.tv.onToast((msg) => toast(msg, 8000));
+  window.tv.onAppsChanged(refreshApps);
+
+  // el motor arranca escondido en segundo plano para que las apps estén listas al entrar
+  busy('Encendiendo…', () => window.tv.startAndroid()).then(refreshApps);
+</script>
+</body>
+</html>
