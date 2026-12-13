@@ -162,14 +162,31 @@ function startAndroid() {
   if (!androidStarting) androidStarting = bootAndroid().finally(() => { androidStarting = null; });
   return androidStarting;
 }
+// si el emulador se cierra al encender, se avisa el motivo en vez de esperar los 5 minutos
+function emulatorFailure(log) {
+  if (/WHPX: Failed to setup partition/.test(log)) {
+    return 'Windows no dejó encender la TV virtual: la virtualización respondió «acceso denegado». Reinicia el PC y vuelve a abrir Mi Smart TV.';
+  }
+  const errors = log.split(/\r?\n/).filter((l) => /ERROR|FATAL/.test(l)).slice(-3).join('\n');
+  return 'La TV virtual se cerró al encender.' + (errors ? `\n${errors}` : '');
+}
 async function bootAndroid() {
   if (await isBooted()) { if (!unlocked) await unlockInstalls(); return; }
   await ensureAvd();
   fixAvdInput();
-  spawn(EMULATOR, ['-avd', AVD, '-port', '5580', '-no-boot-anim', '-no-window'], { detached: true, stdio: 'ignore' }).unref();
+  // lo que dice el emulador queda en un archivo (con una tubería, se rompería al cerrar la TV y el emulador sigue)
+  const logFile = path.join(app.getPath('userData'), 'Diagnosticos', 'emulador.log');
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  const out = fs.openSync(logFile, 'w');
+  const emu = spawn(EMULATOR, ['-avd', AVD, '-port', '5580', '-no-boot-anim', '-no-window'], { detached: true, stdio: ['ignore', out, out] });
+  fs.closeSync(out);
+  let exited = false;
+  emu.once('exit', () => { exited = true; });
+  emu.unref();
   for (let i = 0; i < 150; i++) { // ~5 min: el primer arranque es lento
     await sleep(2000);
     if (await isBooted()) return unlockInstalls();
+    if (exited) throw new Error(emulatorFailure(fs.readFileSync(logFile, 'utf8')));
   }
   throw new Error('Android TV tardó demasiado en arrancar');
 }
@@ -204,7 +221,7 @@ ipcMain.handle('android:launch', (_e, pkg) => {
   return launchPackage(pkg);
 });
 ipcMain.handle('android:apps', async () => {
-  if (!(await isBooted())) return [];
+  if (!(await isBooted())) return null; // Android apagado: no es lo mismo que no tener apps
   const out = await adb('shell pm list packages -3');
   // el teclado vacío es de la TV, no una app para abrir
   const pkgs = out.split(/\r?\n/).map((l) => l.replace('package:', '').trim()).filter((p) => p && p !== OWN_KEYBOARD_PKG).sort();

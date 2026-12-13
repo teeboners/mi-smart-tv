@@ -171,17 +171,26 @@
     $('#toast').textContent = msg; $('#toast').classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('show'), ms);
   }
+  const errText = (e) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   async function busy(msg, fn) {
     toast(msg, 600000);
     try { const r = await fn(); $('#toast').classList.remove('show'); return r; }
-    catch (e) { toast('⚠️ ' + e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 8000); }
+    catch (e) { toast('⚠️ ' + errText(e), 8000); }
   }
 
   const tick = () => $('#clock').textContent = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
   tick(); setInterval(tick, 10000);
 
+  let bootError = ''; // por qué no encendió Android, si falló
   async function refreshApps() {
     const list = await window.tv.apps();
+    // null: Android no está encendido, así que no se sabe qué apps hay (no es que se hayan borrado)
+    if (!list) {
+      return $('#apps').replaceChildren(Object.assign(document.createElement('small'), {
+        style: 'color:var(--muted); white-space:pre-wrap; line-height:1.5',
+        textContent: (bootError ? bootError + '\n' : '') + 'Android no está encendido: tus apps aparecen aquí cuando encienda.',
+      }));
+    }
     $('#apps').replaceChildren(...list.map(({ pkg, label, img }) => {
       const b = document.createElement('button');
       b.className = 'tile focusable'; b.dataset.pkg = pkg; b.dataset.label = label;
@@ -439,7 +448,8 @@
   window.tv.onAppsChanged(refreshApps);
 
   // el motor arranca escondido en segundo plano para que las apps estén listas al entrar
-  busy('Encendiendo…', () => window.tv.startAndroid()).then(refreshApps);
+  // si Android no enciende, el motivo queda escrito en «Mis apps» (el aviso dura poco)
+  busy('Encendiendo…', () => window.tv.startAndroid().then(() => { bootError = ''; }, (e) => { bootError = '⚠️ ' + errText(e); throw e; })).then(refreshApps);
 </script>
 </body>
 </html>
