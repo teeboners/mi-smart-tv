@@ -3,7 +3,8 @@
 1. Cierra la ventana anterior de Mi Smart TV si sigue abierta.
 2. Abre **ABRIR_TV.cmd** con doble clic desde esta carpeta. Prepara el acceso de los procesos aislados de Electron a su propia carpeta y abre la TV.
 3. Espera a que desaparezca «Encendiendo…» y selecciona una app en **Mis apps**. Si acabas de instalarla, usa **Actualizar apps**.
-4. Usa flechas y Enter, o el mouse. El control flotante tiene **Atrás**, **Cerrar app** y **Volver a la TV**. Cerrar la pantalla Android también vuelve al menú.
+4. La app se ve dentro de la ventana de la TV. El mouse toca y desliza, la rueda desplaza y escribes con tu teclado (Ctrl+V pega). **Esc** o **clic derecho** = Atrás. La barra de arriba tiene **Atrás**, flechas y **OK**, **Volver a la TV** (la app queda abierta) y **Cerrar app**. Si sales de la app con Atrás, vuelves solo al menú.
+5. **Clic derecho** (o la tecla Menú) sobre una app de **Mis apps** abre su menú: **Abrir**, **Forzar cierre**, **Borrar datos** y **Desinstalar** (estas dos piden confirmación). También muestra su versión.
 
 ## Qué se comprobó
 
@@ -24,7 +25,9 @@ La presencia de una pantalla o un proceso no garantiza que funcionen la cuenta, 
 - Imagen: `system-images;android-36;android-tv;x86_64`.
 - Arquitecturas declaradas por Android: **x86_64 y arm64-v8a**. Las bibliotecas ARM64 usan **libndk_translation.so**. No hay ABI de 32 bits declarada.
 - Tamaño de página observado: **4096 bytes**. Resolución configurada: **1920 × 1080**, densidad **320**, 8 núcleos, 8192 MB de RAM, teclado y pantalla multitáctil.
-- Pantalla de las apps: **scrcpy**, con el mismo ADB del SDK. El audio sale por el emulador.
+- Pantalla de las apps: el **servidor de scrcpy** (de la instalación de winget) transmite la imagen en H.264 y Mi Smart TV la dibuja en su propia ventana (`mirror.js`). No se abre la ventana de scrcpy ni un control flotante. El servidor exige su versión exacta, que se toma del nombre de su carpeta (hoy 4.1); si winget actualiza scrcpy y cambia el protocolo, hay que revisar `mirror.js`. El audio sale por el emulador.
+- Sin el formato de Google: al encender, Mi Smart TV desactiva el inicio de Google TV (al salir de una app queda la pantalla de respaldo de Android) y activa un **teclado vacío propio** (carpeta `android/`, paquete `mismarttv.sinteclado`), porque el teclado de Google para TV se abre en pantalla aunque haya teclado físico y Android no permite quedarse sin teclado. Para deshacerlo: quitar esas órdenes de `unlockInstalls` en `main.js` y ejecutar `adb -s emulator-5580 shell pm enable com.google.android.tvlauncher` y `adb -s emulator-5580 shell ime reset`. Para recompilar el teclado: `node scripts/build-sin-teclado.js` (usa el SDK y el JDK del PATH).
+- El menú de las apps no tiene «Borrar caché»: en este Android, adb no tiene el permiso `INTERNAL_DELETE_CACHE_FILES` y el pedido queda sin respuesta.
 - Apertura corregida: se resuelve primero la actividad de TV; si no existe, la de móvil. Se inicia mediante `am start -W` y se observan proceso y errores Java durante cuatro segundos.
 - Si falla, se muestra un cuadro con el error. Los detalles de arranque se guardan en `%APPDATA%\simulador-gtv\Diagnosticos` al ejecutar la TV normalmente.
 

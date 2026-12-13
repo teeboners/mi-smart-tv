@@ -29,16 +29,18 @@
   .tile .letter { display: grid; place-items: center; font-size: 28px; font-weight: 700; color: #fff; }
   .tile small { color: var(--muted); font-size: 12px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .focusable:focus { transform: scale(1.08); box-shadow: 0 0 0 4px var(--accent), 0 12px 40px #0009; }
-  #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: #000d; padding: 14px 28px;
+  #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: #000d; padding: 14px 28px; z-index: 20;
            border-radius: 30px; border-left: 4px solid var(--accent); opacity: 0; transition: opacity .3s; pointer-events: none; }
   #toast.show { opacity: 1; }
-  .modal { position: fixed; inset: 0; background: #000b; display: none; align-items: center; justify-content: center; }
+  .modal { position: fixed; inset: 0; z-index: 10; background: #000b; display: none; align-items: center; justify-content: center; }
   .modal.open { display: flex; }
   .modal form { background: var(--tile); padding: 36px; border-radius: 18px; display: grid; gap: 14px; width: 440px; }
   .modal label { color: var(--muted); font-size: 14px; display: grid; gap: 6px; }
   .modal input, .modal button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #333a4d; background: #0f121a; color: var(--fg); }
   .modal input[type=color] { height: 46px; padding: 4px; }
   .modal button { background: var(--accent); border: 0; cursor: pointer; }
+  .modal button.danger { background: #5a1d24; } .modal button.second { background: #2a2f3d; }
+  h2 small { font-size: 13px; }
   .modal form.wide { width: min(780px, 92vw); max-height: 82vh; overflow-y: auto; }
   .modal h3 { margin: 0; font-size: 22px; }
   .dl-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; padding: 14px; background: #0f121a; border-radius: 12px; }
@@ -52,6 +54,17 @@
   .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .bar.busy i { width: 35% !important; animation: slide 1.2s infinite ease-in-out; }
   @keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
+  /* Android dentro de la TV: barra fija arriba y la imagen de la app debajo, sin taparla */
+  #android { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; background: #000; user-select: none; }
+  #android[hidden] { display: none; }
+  .abar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--bg); }
+  .abar button { height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--tile); color: var(--fg);
+                 font: inherit; font-size: 15px; cursor: pointer; }
+  .abar button:hover { background: #262b3a; } .abar button:active { background: var(--accent); }
+  .abar .dpad { display: flex; gap: 4px; } .abar .dpad button { padding: 0 12px; }
+  .abar b { flex: 1; text-align: center; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .abar .danger { background: #5a1d24; } .abar .danger:hover { background: #7a2630; }
+  #screen { flex: 1; min-height: 0; width: 100%; object-fit: contain; touch-action: none; }
 </style>
 </head>
 <body>
@@ -72,7 +85,7 @@
     <button class="tile focusable" data-web="https://www.google.com"><span class="ico">🌐</span>Navegador<small>Lo que bajes se instala solo</small></button>
     <button class="tile focusable" data-web="https://www.twitch.tv"><span class="ico">🎮</span>Twitch</button>
   </div>
-  <h2>Mis apps</h2>
+  <h2>Mis apps <small>· clic derecho (o tecla Menú) en una app para más opciones</small></h2>
   <div class="row" id="apps"></div>
   <h2>Sistema</h2>
   <div class="row">
@@ -81,6 +94,21 @@
     <button class="tile focusable" data-action="settings"><span class="ico">⚙️</span>Personalizar</button>
   </div>
 </main>
+
+<section id="android" hidden>
+  <nav class="abar">
+    <button data-k="back" title="También con Esc o clic derecho">← Atrás</button>
+    <span class="dpad">
+      <button data-k="left" title="Izquierda">◀</button><button data-k="up" title="Arriba">▲</button>
+      <button data-k="down" title="Abajo">▼</button><button data-k="right" title="Derecha">▶</button>
+      <button data-k="ok" title="Aceptar">OK</button>
+    </span>
+    <b id="appName">Android</b>
+    <button data-k="tv" title="La app sigue abierta">⌂ Volver a la TV</button>
+    <button data-k="kill" class="danger">✕ Cerrar app</button>
+  </nav>
+  <canvas id="screen"></canvas>
+</section>
 
 <div id="dl" class="modal">
   <form>
@@ -106,6 +134,13 @@
   </form>
 </div>
 <div id="toast"></div>
+<div id="appMenu" class="modal">
+  <form>
+    <h3 id="amTitle"></h3>
+    <small id="amInfo" style="color:var(--muted); overflow-wrap:anywhere; line-height:1.5"></small>
+    <div id="amButtons" style="display:grid; gap:10px"></div>
+  </form>
+</div>
 <div id="launchError" class="modal">
   <form class="wide">
     <h3>No se pudo abrir la app</h3>
@@ -181,10 +216,12 @@
   async function openApp(tile) {
     if (openingApp) return;
     openingApp = true;
+    androidTile = tile;
+    $('#appName').textContent = tile.dataset.label;
     toast('Abriendo ' + tile.dataset.label + '…', 600000);
     try {
       await window.tv.launch(tile.dataset.pkg);
-      toast('🎮 Flechas + Enter · Clic derecho o Esc = Atrás · cierra la ventana para volver', 7000);
+      toast('El mouse toca y desliza · Esc o clic derecho = Atrás · arriba está «Volver a la TV»', 7000);
     } catch (error) {
       $('#toast').classList.remove('show');
       $('#launchErrorText').textContent = error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -192,6 +229,122 @@
     } finally { openingApp = false; }
   }
   $('#launchError form').addEventListener('submit', (e) => { e.preventDefault(); closeModal(); });
+
+  // menú de cada app con clic derecho (o la tecla Menú), como en una Smart TV; borrar datos y desinstalar piden confirmación
+  const amBox = $('#appMenu');
+  amBox.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+  const APP_MENU = [
+    { action: 'open', text: '▶ Abrir' },
+    { action: 'stop', text: '⏹ Forzar cierre', done: 'Se cerró' },
+    { action: 'clearData', text: '🗑 Borrar datos', done: 'Se borraron los datos de', danger: true,
+      ask: 'Borrar los datos de', warn: 'Se pierden su configuración y las sesiones iniciadas.', yes: 'Sí, borrar datos' },
+    { action: 'uninstall', text: '✖ Desinstalar', done: 'Se desinstaló', danger: true,
+      ask: 'Desinstalar', warn: 'Para volver a usarla habrá que instalarla de nuevo.', yes: 'Sí, desinstalar' },
+  ];
+  function menuButtons(buttons) {
+    $('#amButtons').replaceChildren(...buttons.map(({ text, danger, second, run }) => Object.assign(document.createElement('button'), {
+      type: 'button', className: 'focusable' + (danger ? ' danger' : '') + (second ? ' second' : ''), textContent: text, onclick: run,
+    })));
+    return $('#amButtons button');
+  }
+  async function appMenu(tile) {
+    const { pkg, label } = tile.dataset;
+    tile.focus(); // al cerrar el menú, el foco vuelve a la app
+    $('#amTitle').textContent = label;
+    $('#amInfo').textContent = pkg;
+    openModal(amBox, menuButtons(APP_MENU.map((item) => ({ ...item, run: () => (item.ask ? confirmAction(tile, item) : appAction(tile, item)) }))));
+    const version = await window.tv.appInfo(pkg).catch(() => '');
+    if (version && amBox.classList.contains('open') && $('#amTitle').textContent === label) $('#amInfo').textContent = `Versión ${version} · ${pkg}`;
+  }
+  function confirmAction(tile, item) {
+    $('#amTitle').textContent = `¿${item.ask} «${tile.dataset.label}»?`;
+    $('#amInfo').textContent = item.warn;
+    menuButtons([{ text: item.yes, danger: true, run: () => appAction(tile, item) }, { text: 'Cancelar', second: true, run: closeModal }]).focus();
+  }
+  async function appAction(tile, { action, done }) {
+    closeModal();
+    if (action === 'open') return openApp(tile);
+    const label = tile.dataset.label;
+    if (await busy('Un momento…', async () => { await window.tv.appAction(tile.dataset.pkg, action); return true; })) toast(`✅ ${done} ${label}`);
+  }
+  document.addEventListener('contextmenu', (e) => {
+    const tile = e.target.closest('#apps [data-pkg]');
+    if (!tile) return;
+    e.preventDefault();
+    appMenu(tile);
+  });
+
+  // Android dentro de la TV: la imagen llega como video H.264 y se dibuja con WebCodecs; mouse y teclado van a la app
+  const android = $('#android'), canvas = $('#screen'), cctx = canvas.getContext('2d');
+  let androidOn = false, androidTile = null, decoder = null;
+  window.tv.onAndroidShow(() => { androidOn = true; android.hidden = false; document.activeElement?.blur(); });
+  window.tv.onAndroidHide(() => {
+    androidOn = false;
+    android.hidden = true;
+    if (decoder && decoder.state !== 'closed') decoder.close();
+    decoder = null;
+    cctx.clearRect(0, 0, canvas.width, canvas.height);
+    $('#appName').textContent = 'Android';
+    (androidTile?.isConnected ? androidTile : document.querySelector('.focusable')).focus();
+  });
+  window.tv.onAndroidPacket(({ codec, key, pts, data }) => {
+    if (codec) {
+      if (!decoder || decoder.state === 'closed') {
+        decoder = new VideoDecoder({ output: drawFrame, error: (e) => toast('⚠️ Imagen de Android: ' + e.message, 8000) });
+      }
+      decoder.configure({ codec, optimizeForLatency: true });
+    }
+    if (decoder?.state === 'configured') decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: pts, data }));
+  });
+  function drawFrame(frame) {
+    if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+      canvas.width = frame.displayWidth;
+      canvas.height = frame.displayHeight;
+    }
+    cctx.drawImage(frame, 0, 0);
+    frame.close();
+  }
+
+  // posición del puntero como fracción de la imagen: descuenta las franjas negras de object-fit: contain
+  function frac(e) {
+    const r = canvas.getBoundingClientRect(), s = Math.min(r.width / canvas.width, r.height / canvas.height);
+    return {
+      x: (e.clientX - r.left - (r.width - canvas.width * s) / 2) / (canvas.width * s),
+      y: (e.clientY - r.top - (r.height - canvas.height * s) / 2) / (canvas.height * s),
+    };
+  }
+  const touch = (action, e) => window.tv.androidInput({ t: 'touch', action, ...frac(e) });
+  canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) { canvas.setPointerCapture(e.pointerId); touch('down', e); } });
+  canvas.addEventListener('pointermove', (e) => { if (e.buttons & 1) touch('move', e); });
+  canvas.addEventListener('pointerup', (e) => { if (e.button === 0) touch('up', e); });
+  canvas.addEventListener('pointercancel', (e) => touch('up', e));
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); window.tv.androidAction('back'); });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    window.tv.androidInput({ t: 'scroll', ...frac(e), h: e.deltaX / 100, v: -e.deltaY / 100 });
+  }, { passive: false });
+
+  // teclado del PC: Esc = Atrás; las teclas especiales van como teclas de Android y lo demás como texto (AltGr incluido: @, #…)
+  const AKEYS = { Escape: 4, Enter: 66, Backspace: 67, Delete: 112, Tab: 61, ArrowUp: 19, ArrowDown: 20,
+    ArrowLeft: 21, ArrowRight: 22, Home: 122, End: 123, PageUp: 92, PageDown: 93 };
+  function androidKey(e) {
+    if (!androidOn || e.key === 'F11') return;
+    e.preventDefault();
+    e.stopImmediatePropagation(); // la navegación de la TV no ve estas teclas
+    const code = AKEYS[e.key];
+    if (code) return window.tv.androidInput({ t: 'key', code, up: e.type === 'keyup', repeat: e.repeat });
+    if (e.type !== 'keydown') return;
+    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') return window.tv.androidPaste();
+    const altGr = e.getModifierState('AltGraph');
+    if (e.key.length === 1 && (altGr || !(e.ctrlKey || e.altKey || e.metaKey))) window.tv.androidInput({ t: 'text', text: e.key });
+  }
+  document.addEventListener('keydown', androidKey, true);
+  document.addEventListener('keyup', androidKey, true);
+
+  // los botones de la barra no se quedan con el teclado: así Enter y las flechas siguen yendo a la app
+  const abar = $('.abar');
+  abar.addEventListener('mousedown', (e) => e.preventDefault());
+  abar.addEventListener('click', (e) => { const k = e.target.closest('button')?.dataset.k; if (k) window.tv.androidAction(k); });
 
   form.wallpaper.addEventListener('change', () => {
     const f = form.wallpaper.files[0]; if (!f) return;
@@ -258,7 +411,7 @@
     if (list.length) dlList.querySelector('small')?.remove();
   }
   window.tv.onDownloads(renderDownloads);
-  window.tv.onDownloadsOpen(() => { if (!dlPanel.classList.contains('open')) { closeModal(); actions.downloads(); } });
+  window.tv.onDownloadsOpen(() => { if (!androidOn && !dlPanel.classList.contains('open')) { closeModal(); actions.downloads(); } });
   dlPanel.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
   dlPanel.querySelector('[name=folder]').addEventListener('click', () => window.tv.openDownloadsFolder());
 

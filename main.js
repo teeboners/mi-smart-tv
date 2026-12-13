@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, shell, clipboard } = require('electron');
 const { exec, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createAdb, launchApp } = require('./android-launcher');
+const { startMirror } = require('./mirror');
 
 const SDK = process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk');
 const ADB = path.join(SDK, 'platform-tools', 'adb.exe');
@@ -39,97 +40,87 @@ async function ensureAvd() {
 
 // alwaysOnTop momentáneo: Windows no deja robar el foco a otra app con focus() solo
 function focusTv() { win.setAlwaysOnTop(true); win.focus(); win.setAlwaysOnTop(false); }
-// Android se ve con scrcpy: la ventana del emulador procesa mal clics y teclas en Google TV
-const SCRCPY_TITLE = 'Mi Smart TV - Android';
-let scrcpy = null;
-function findScrcpy() {
+// Android se ve dentro de la ventana de la TV con el servidor de scrcpy: sin su ventana ni un control flotante
+function findScrcpyServer() {
   const pkgs = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
   const pkg = fs.existsSync(pkgs) && fs.readdirSync(pkgs).find((d) => d.startsWith('Genymobile.scrcpy'));
   const sub = pkg && fs.readdirSync(path.join(pkgs, pkg)).find((d) => d.startsWith('scrcpy-win64'));
-  return sub && path.join(pkgs, pkg, sub, 'scrcpy.exe');
+  // el servidor exige su versión exacta, que es la de la carpeta (scrcpy-win64-v4.1 → 4.1)
+  return sub && { file: path.join(pkgs, pkg, sub, 'scrcpy-server'), version: sub.match(/v([\d.]+)$/)?.[1] };
 }
-async function showAndroid() {
-  if (scrcpy) return run(`powershell -NoProfile -Command "(New-Object -ComObject WScript.Shell).AppActivate('${SCRCPY_TITLE}')"`).catch(() => {});
-  let exe = findScrcpy();
-  if (!exe) {
+async function scrcpyServer() {
+  let found = findScrcpyServer();
+  if (!found) {
     await run('winget install -e --id Genymobile.scrcpy --silent --accept-package-agreements --accept-source-agreements');
-    exe = findScrcpy();
-    if (!exe) throw new Error('No se pudo instalar scrcpy');
+    found = findScrcpyServer();
+    if (!found) throw new Error('No se pudo instalar scrcpy');
   }
-  const args = ['-s', SERIAL, '--no-audio', '--window-title', SCRCPY_TITLE]; // el audio ya sale por el emulador
-  if (win.isFullScreen()) args.push('--fullscreen');
-  // ADB: que scrcpy use el adb del SDK; con su adb propio se reinicia el servidor y se corta la conexión
-  const child = spawn(exe, args, { env: { ...process.env, ADB }, stdio: 'ignore' });
-  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
-  scrcpy = child;
-  let watch;
-  child.once('exit', (code) => {
-    clearInterval(watch); scrcpy = null; remote?.close();
-    if (!win.isDestroyed()) {
-      win.show(); focusTv();
-      if (code) toast('No se pudo mantener la pantalla Android abierta. Vuelve a abrir la app.');
-    }
-  });
-  // la TV en pantalla completa tapa a scrcpy y Windows no lo deja pasar al frente: se esconde mientras se usa la app
-  win.hide();
-  // Android queda oculto: si la app se cierra y aparece el inicio de Google TV, se vuelve a nuestro SO
-  const home = await homePackage();
-  if (child.exitCode !== null || child.signalCode !== null) throw new Error('No se pudo abrir la pantalla Android (scrcpy). Intenta abrir la app nuevamente.');
-  const started = Date.now();
-  watch = setInterval(async () => {
-    const top = await adb('shell "dumpsys activity activities | grep -m1 topResumedActivity"').catch(() => '');
-    if (!home || !top.includes(`${home}/`)) return;
-    if (Date.now() - started < 6000) toast('⚠️ La app se cerró sola al abrirse: puede que falle en esta TV o que detecte el emulador');
-    child.kill();
-  }, 1500);
-  showRemote();
+  return found;
 }
 
-// control de emergencia por si el mouse o el teclado dejan de responder dentro de Android
-let remote = null;
-function showRemote() {
-  if (remote) return;
-  const { workArea } = require('electron').screen.getPrimaryDisplay();
-  // focusable false: hacer clic no le quita el teclado a scrcpy
-  remote = new BrowserWindow({
-    width: 200, height: 300, x: workArea.x + workArea.width - 220, y: workArea.y + workArea.height - 320,
-    frame: false, resizable: false, focusable: false, skipTaskbar: true, backgroundColor: '#0b0d12',
-    webPreferences: { preload: path.join(__dirname, 'preload.js') },
-  });
-  remote.setAlwaysOnTop(true, 'screen-saver'); // por encima de scrcpy en pantalla completa
-  remote.loadFile('remote.html');
-  remote.on('closed', () => { remote = null; });
+const topActivity = () => adb('shell "dumpsys activity activities | grep -m1 topResumedActivity"').catch(() => '');
+let mirror = null, mirrorStarting = null, watch = null;
+function showAndroid() {
+  if (!mirrorStarting) mirrorStarting = openMirror().finally(() => { mirrorStarting = null; });
+  return mirrorStarting;
 }
-const KEYS = { up: 'DPAD_UP', down: 'DPAD_DOWN', left: 'DPAD_LEFT', right: 'DPAD_RIGHT', ok: 'DPAD_CENTER', back: 'BACK', home: 'HOME' };
-ipcMain.handle('remote', async (_e, key) => {
-  if (KEYS[key]) return adb(`shell input keyevent KEYCODE_${KEYS[key]}`).catch(() => {});
-  if (key === 'kill') {
-    const top = await adb('shell "dumpsys activity activities | grep -m1 topResumedActivity"').catch(() => '');
-    const pkg = top.match(/ u\d+ ([\w.]+)\//)?.[1];
+async function openMirror() {
+  if (mirror) return;
+  const { file, version } = await scrcpyServer();
+  const m = await startMirror({
+    adb: adbArgs, adbSpawn: (args) => spawn(ADB, ['-s', SERIAL, ...args], { windowsHide: true }),
+    server: file, version,
+    onPacket: (packet) => win.webContents.send('android:packet', packet),
+    onEnd: () => { if (mirror === m) { closeAndroid(); toast('Se cortó la imagen de Android. Vuelve a abrir la app.'); } },
+  });
+  mirror = m;
+  win.webContents.send('android:show');
+  // si la app se cierra y aparece el inicio de Android, se vuelve al menú de la TV
+  const home = await homePackage();
+  if (mirror !== m) return; // ya se volvió a la TV mientras se buscaba el inicio
+  const started = Date.now();
+  watch = setInterval(async () => {
+    if (!home || !(await topActivity()).includes(`${home}/`)) return;
+    if (Date.now() - started < 6000) toast('⚠️ La app se cerró sola al abrirse: puede que falle en esta TV o que detecte el emulador');
+    closeAndroid();
+  }, 1000);
+}
+function closeAndroid() {
+  clearInterval(watch);
+  mirror?.stop();
+  mirror = null;
+  if (!win.isDestroyed()) win.webContents.send('android:hide');
+}
+
+// barra de la app: Atrás y flechas van a Android; «Volver a la TV» deja la app abierta y «Cerrar app» la detiene
+const ANDROID_KEYS = { back: 4, up: 19, down: 20, left: 21, right: 22, ok: 23 };
+ipcMain.handle('android:action', async (_e, k) => {
+  if (Object.hasOwn(ANDROID_KEYS, k)) return mirror?.key(ANDROID_KEYS[k]);
+  if (k === 'kill') {
+    const pkg = (await topActivity()).match(/ u\d+ ([\w.]+)\//)?.[1];
     if (pkg && pkg !== await homePackage()) await adb(`shell am force-stop ${pkg}`).catch(() => {});
   }
-  scrcpy?.kill(); // 'tv' y 'kill' vuelven a la pantalla de la Smart TV
+  closeAndroid();
 });
+ipcMain.on('android:input', (_e, ev) => mirror?.input(ev));
+ipcMain.handle('android:paste', () => mirror?.text(clipboard.readText()));
 
 // con Android oculto, un permiso o aviso del sistema queda invisible y la app parece trabada: se muestra solo
 const SYSTEM_DIALOGS = ['permissioncontroller', 'packageinstaller'];
 function watchSystemDialogs() {
   setInterval(async () => {
-    if (scrcpy) return;
-    const top = await adb('shell "dumpsys activity activities | grep -m1 topResumedActivity"').catch(() => '');
+    if (mirror || mirrorStarting) return;
+    const top = await topActivity();
     if (!SYSTEM_DIALOGS.some((d) => top.includes(d))) return;
     toast('Android te está pidiendo algo: respóndelo en la pantalla');
     showAndroid().catch(() => {});
   }, 2000);
 }
 
-let home;
+// sin caché: el inicio cambia al apagar el de Google TV
 async function homePackage() {
-  if (!home) {
-    const out = await adb('shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME').catch(() => '');
-    home = out.split(/\r?\n/).pop().split('/')[0].trim() || null;
-  }
-  return home;
+  const out = await adb('shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME').catch(() => '');
+  return out.split(/\r?\n/).pop().split('/')[0].trim() || null;
 }
 
 // el perfil TV viene sin táctil ni teclado (el mouse no hace clic) y con 2 GB de RAM (va lento): se aprovecha la PC
@@ -143,12 +134,28 @@ function fixAvdInput() {
   if (fixed !== txt) fs.writeFileSync(cfg, fixed);
 }
 
+// Teclado vacío propio (carpeta android/): Android exige un teclado activo y el de Google para TV se abre en pantalla
+// aunque haya teclado físico. Con este no aparece nada y se escribe con el del PC.
+const OWN_KEYBOARD_PKG = 'mismarttv.sinteclado', OWN_KEYBOARD = `${OWN_KEYBOARD_PKG}/.SinTeclado`;
+async function useOwnKeyboard() {
+  if (!(await adb(`shell pm list packages ${OWN_KEYBOARD_PKG}`))) await adb(`install -r "${path.join(__dirname, 'android', 'sin-teclado.apk')}"`);
+  await adb(`shell "ime enable ${OWN_KEYBOARD}; ime set ${OWN_KEYBOARD}"`);
+}
+
 // lo que pidió el usuario: modo desarrollador, instalar de cualquier origen y Play Protect apagado;
-// además la TV no se duerme (dormida queda en negro y parece que Android no carga)
-const unlockInstalls = () => adb('shell "settings put global development_settings_enabled 1; settings put global package_verifier_enable 0; ' +
-  'settings put global verifier_verify_adb_installs 0; settings put secure install_non_market_apps 1; ' +
-  'svc power stayon true; settings put system screen_off_timeout 2147483647; settings put secure sleep_timeout -1; ' +
-  'settings put secure attentive_timeout -1; input keyevent KEYCODE_WAKEUP"').catch(() => {});
+// además la TV no se duerme (dormida queda en negro y parece que Android no carga).
+// Sin el formato de Google: sin el inicio de Google TV (queda la pantalla de respaldo de Android, que se detecta
+// igual como inicio) y con el teclado vacío
+let unlocked = false;
+const unlockInstalls = async () => {
+  unlocked = true;
+  await adb('shell "settings put global development_settings_enabled 1; settings put global package_verifier_enable 0; ' +
+    'settings put global verifier_verify_adb_installs 0; settings put secure install_non_market_apps 1; ' +
+    'svc power stayon true; settings put system screen_off_timeout 2147483647; settings put secure sleep_timeout -1; ' +
+    'settings put secure attentive_timeout -1; pm disable-user --user 0 com.google.android.tvlauncher; ' +
+    'input keyevent KEYCODE_WAKEUP"').catch(() => {});
+  await useOwnKeyboard().catch(() => {});
+};
 
 let androidStarting = null;
 function startAndroid() {
@@ -156,7 +163,7 @@ function startAndroid() {
   return androidStarting;
 }
 async function bootAndroid() {
-  if (await isBooted()) return;
+  if (await isBooted()) { if (!unlocked) await unlockInstalls(); return; }
   await ensureAvd();
   fixAvdInput();
   spawn(EMULATOR, ['-avd', AVD, '-port', '5580', '-no-boot-anim', '-no-window'], { detached: true, stdio: 'ignore' }).unref();
@@ -167,7 +174,7 @@ async function bootAndroid() {
   throw new Error('Android TV tardó demasiado en arrancar');
 }
 
-// primero la app y después la ventana, para que nunca se vea el inicio de Google TV
+// primero la app y después su imagen, para que no se vea el inicio de Android
 let launching = false;
 async function launchPackage(pkg) {
   if (launching) throw new Error('Espera a que termine de abrir la app anterior.');
@@ -190,7 +197,7 @@ async function launchPackage(pkg) {
 
 ipcMain.handle('win:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
 // apagar la TV también apaga Android TV para liberar memoria
-ipcMain.handle('app:quit', async () => { scrcpy?.kill(); await adb('emu kill').catch(() => {}); app.quit(); });
+ipcMain.handle('app:quit', async () => { closeAndroid(); await adb('emu kill').catch(() => {}); app.quit(); });
 ipcMain.handle('android:start', () => startAndroid());
 ipcMain.handle('android:launch', (_e, pkg) => {
   if (!/^[\w.]+$/.test(pkg)) throw new Error('Paquete inválido');
@@ -199,12 +206,33 @@ ipcMain.handle('android:launch', (_e, pkg) => {
 ipcMain.handle('android:apps', async () => {
   if (!(await isBooted())) return [];
   const out = await adb('shell pm list packages -3');
-  const pkgs = out.split(/\r?\n/).map((l) => l.replace('package:', '').trim()).filter(Boolean).sort();
+  // el teclado vacío es de la TV, no una app para abrir
+  const pkgs = out.split(/\r?\n/).map((l) => l.replace('package:', '').trim()).filter((p) => p && p !== OWN_KEYBOARD_PKG).sort();
   // el usuario quiere instalar sin restricciones: toda app suya puede instalar APKs (orígenes desconocidos)
   await Promise.all(pkgs.map((p) => adb(`shell appops set ${p} REQUEST_INSTALL_PACKAGES allow`).catch(() => {})));
   const infos = [];
   for (const p of pkgs) infos.push(await appInfo(p).catch(() => ({ pkg: p, label: p.split('.').pop(), img: null })));
   return infos.sort((a, b) => a.label.localeCompare(b.label));
+});
+
+// menú de cada app (clic derecho en su ícono), como «Información de la app» en una Smart TV.
+// Sin «Borrar caché»: en este Android, adb no tiene permiso (INTERNAL_DELETE_CACHE_FILES) y el pedido queda sin respuesta.
+const APP_ACTIONS = {
+  stop: (pkg) => ['shell', 'am', 'force-stop', pkg],
+  clearData: (pkg) => ['shell', 'pm', 'clear', pkg],
+  uninstall: (pkg) => ['uninstall', pkg],
+};
+ipcMain.handle('android:appAction', async (_e, pkg, action) => {
+  if (!/^[\w.]+$/.test(pkg) || !Object.hasOwn(APP_ACTIONS, action)) throw new Error('Acción inválida');
+  const out = await adbArgs(APP_ACTIONS[action](pkg)); // con límite de 30 s: si Android no responde, se avisa
+  if (/Failure|Failed|Error/.test(out)) throw new Error(out);
+  if (action === 'uninstall') win.webContents.send('apps-changed');
+});
+ipcMain.handle('android:appInfo', async (_e, pkg) => {
+  if (!/^[\w.]+$/.test(pkg)) throw new Error('Paquete inválido');
+  const out = await adb(`shell "dumpsys package ${pkg} | grep -m1 versionName"`).catch(() => '');
+  const version = out.split('=')[1]?.trim();
+  return version && version !== 'null' ? version : '';
 });
 
 // nombre real e ícono de cada app, leídos de su APK con aapt2; se guardan para no repetirlo
@@ -451,3 +479,5 @@ app.whenReady().then(() => {
   watchSystemDialogs();
 });
 app.on('window-all-closed', () => app.quit());
+// el servidor de Android corre en un proceso adb aparte: Windows no lo cierra solo al salir
+app.on('will-quit', () => mirror?.stop());
