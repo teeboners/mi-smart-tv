@@ -159,7 +159,9 @@ const unlockInstalls = async () => {
     'settings put global verifier_verify_adb_installs 0; settings put secure install_non_market_apps 1; ' +
     'svc power stayon true; settings put system screen_off_timeout 2147483647; settings put secure sleep_timeout -1; ' +
     'settings put secure attentive_timeout -1; pm disable-user --user 0 com.google.android.tvlauncher; ' +
-    'input keyevent KEYCODE_WAKEUP']).catch(() => {});
+    // volumen multimedia de Android al máximo: lo maneja el del PC (llegó a quedar en 3/15 sin forma de subirlo).
+    // Con teclas, porque «media_session volume --set» no lo cambia en este Android TV
+    `input keyevent KEYCODE_WAKEUP; input keyevent ${Array(15).fill('KEYCODE_VOLUME_UP').join(' ')}`]).catch(() => {});
   await useOwnKeyboard().catch(() => {});
 };
 
