@@ -28,7 +28,7 @@ try {
   run('jar', ['--update', '--file', path.join(tmp, 'base.apk'), '--no-manifest', '--no-compress', '-C', tmp, 'classes.dex']);
   run(path.join(BT, 'zipalign.exe'), ['-f', '-p', '4', path.join(tmp, 'base.apk'), path.join(tmp, 'aligned.apk')]);
   run(path.join(BT, 'apksigner.bat'), ['sign', '--ks', path.join(os.homedir(), '.android', 'debug.keystore'), '--ks-pass', 'pass:android',
-    '--ks-key-alias', 'androiddebugkey', '--out', OUT, path.join(tmp, 'aligned.apk')]);
+    '--ks-key-alias', 'androiddebugkey', '--v4-signing-enabled', 'false', '--out', OUT, path.join(tmp, 'aligned.apk')]);
   console.log('Listo:', OUT);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
