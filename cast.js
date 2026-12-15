@@ -26,11 +26,11 @@ async function deviceInfo(host) {
 }
 
 async function findDevices() {
-  const hosts = new Set();
+  const found = new Map(); // se le pregunta a cada uno apenas aparece
   const ips = Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal);
   const sockets = ips.map(({ address }) => {
     const s = dgram.createSocket('udp4');
-    s.on('error', () => {}).on('message', (_msg, from) => hosts.add(from.address));
+    s.on('error', () => {}).on('message', (_msg, { address: host }) => { if (!found.has(host)) found.set(host, deviceInfo(host)); });
     s.bind(0, address, () => {
       const ask = () => { s.send(MDNS, 5353, '224.0.0.251'); s.send(SSDP, 1900, '239.255.255.250'); };
       try { s.setMulticastInterface(address); ask(); } catch { /* red virtual sin multidifusión */ }
@@ -39,8 +39,7 @@ async function findDevices() {
   });
   await new Promise((resolve) => setTimeout(resolve, 2500));
   for (const s of sockets) s.close();
-  const found = await Promise.all([...hosts].map(deviceInfo));
-  return found.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  return (await Promise.all(found.values())).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ---- Hablar con el receptor (protocolo CASTV2) ----
