@@ -50,6 +50,7 @@ La presencia de una pantalla o un proceso no garantiza que funcionen la cuenta, 
 ## Cómo está hecha
 
 - **TV virtual:** AVD `MiSmartTV`, Android TV 16 (API 36) con Play Store, en el puerto 5580 (`emulator-5580`). Sus apps y datos están en `%USERPROFILE%\.android\avd\MiSmartTV.avd`.
+- **Instalación:** el instalador muestra la licencia de Google y, al aceptarla, deja `%LOCALAPPDATA%\MiSmartTV\licencia-aceptada.txt` con la carpeta donde estaba. La TV lo lee al abrirse: toma de esa carpeta los archivos de Google o los baja (`PARTS`, en `componentes.js`). Al cambiar una versión, cambiar también su enlace en `README.md` y en `build/licencia.txt`; una prueba avisa si no coinciden.
 - **Arquitecturas:** x86_64 y arm64-v8a, esta última con `libndk_translation.so`. No hay ABI de 32 bits. Páginas de 4096 bytes.
 - **Arranque siempre en frío** (`-no-snapshot`). El arranque rápido del emulador guarda una foto de Android al cerrar. Si el PC se apagaba con la TV abierta, la foto quedaba dañada; el encendido siguiente se colgaba y al cerrarlo se guardaba ya colgado, así que se repetía para siempre.
 - **Imagen:** el emulador la entrega sin comprimir por memoria compartida y avisa cada cuadro por gRPC, con clave y solo dentro del PC (`pantalla.js`). Cerca del primer cuadro reemplaza el archivo compartido: hay que seguir al nuevo.

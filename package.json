@@ -39,7 +39,8 @@
       "target": "nsis"
     },
     "nsis": {
-      "include": "build/instalador.nsh"
+      "include": "build/instalador.nsh",
+      "license": "build/licencia.txt"
     },
     "publish": null
   }

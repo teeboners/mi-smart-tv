@@ -13,16 +13,16 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ---- Componentes ----
 
-// Versiones exactas con las que se probó. La licencia de Google no permite repartirlas con el instalador: cada PC las baja
-// de sus servidores la primera vez, después de que el usuario acepta esa licencia.
-const BASE = 'https://dl.google.com/android/repository/';
+// Enlaces directos de Google a las versiones exactas con las que se probó. Su licencia no permite repartirlas dentro del
+// instalador: cada PC las baja al instalar, después de que el usuario acepta esa licencia.
+const GOOGLE = 'https://dl.google.com/android/repository/';
 const PARTS = [
-  { name: 'Herramientas de Android', dir: 'platform-tools', check: 'adb.exe', file: 'platform-tools_r37.0.1-win.zip',
+  { name: 'Herramientas de Android', dir: 'platform-tools', check: 'adb.exe', url: `${GOOGLE}platform-tools_r37.0.1-win.zip`,
     size: 8044989, sha256: '45f4d63113e895ebde0c90f194099a4676b6ac653bd28d54314a9e022bbc1a99' },
-  { name: 'Emulador de Android', dir: 'emulator', check: 'emulator.exe', file: 'emulator-windows_x64-16428233.zip',
+  { name: 'Emulador de Android', dir: 'emulator', check: 'emulator.exe', url: `${GOOGLE}emulator-windows_x64-16428233.zip`,
     size: 455342868, sha256: '3b524b6e0f1f5506d3d81af62ec9ce15b2a6f80f467e99574e167514ca181401' },
   // de 64 bits con páginas de 4 KB: la imagen de 16 KB no carga librerías nativas de apps viejas
-  { name: 'Android TV 16', dir: 'system-images/android-36/android-tv/x86_64', check: 'system.img', file: 'sys-img/android-tv/x86_64-36_r04.zip',
+  { name: 'Android TV 16', dir: 'system-images/android-36/android-tv/x86_64', check: 'system.img', url: `${GOOGLE}sys-img/android-tv/x86_64-36_r04.zip`,
     size: 990109855, sha256: '4572051a587a35ceb5c72f8bc6b008ef80141a7b4dfbbf4907c886f8b507e097' },
 ];
 const DISK_NEEDED = 16e9; // lo bajado, descomprimido, y lugar para las apps
@@ -38,25 +38,62 @@ const TAR = path.join(process.env.SystemRoot, 'System32', 'tar.exe'); // el tar 
 
 const missingParts = () => PARTS.filter((part) => !has(SDK, part));
 
-async function sha256(file) {
-  const hash = crypto.createHash('sha256');
+// Existe cuando el usuario ya aceptó la licencia de Google. El instalador anota dentro en qué carpeta estaba, porque los
+// archivos de Google pueden venir ahí mismo; si se aceptó en la TV, queda vacío.
+const ACCEPTED = path.join(OWN_SDK, '..', 'licencia-aceptada.txt');
+const licenseAccepted = () => fs.existsSync(ACCEPTED);
+
+async function hashOf(file, algorithm) {
+  const hash = crypto.createHash(algorithm);
   await pipeline(fs.createReadStream(file), hash);
   return hash.digest('hex');
 }
 
-// Si la descarga se cortó, sigue desde donde quedó. onBytes recibe lo bajado hasta ahora.
-async function download({ name, file, size, sha256: expected }, dest, onBytes) {
-  let got = fs.existsSync(dest) ? fs.statSync(dest).size : 0;
+// El archivo de Google que venga junto al instalador, o null. Con él no hace falta internet.
+async function besideInstaller({ url, sha256 }) {
+  const folder = fs.readFileSync(ACCEPTED, 'utf16le'), zip = path.join(folder, path.basename(url));
+  return folder && fs.existsSync(zip) && await hashOf(zip, 'sha256') === sha256 ? zip : null;
+}
+
+const noInternet = () => { throw new Error('Se cortó la conexión con los servidores de Google. Revisa internet y vuelve a intentarlo: sigue desde donde quedó.'); };
+
+// Google conserva casi todas sus versiones viejas, pero no lo promete. Si retira una de estas, se usa la vigente según su
+// catálogo, el mismo que consulta Android Studio.
+async function currentVersion(part) {
+  const res = await fetch(new URL(part.dir.startsWith('system-images') ? 'sys-img2-3.xml' : 'repository2-3.xml', part.url)).catch(noInternet);
+  return fromCatalog(await res.text(), part);
+}
+function fromCatalog(xml, part) {
+  const id = `path="${part.dir.replaceAll('/', ';')}"`;
+  const stable = xml.split('<remotePackage ').find((p) => p.startsWith(id) && p.includes('ref="channel-0"'));
+  const archive = stable?.split('<archive>').slice(1).find((a) => !/<host-os>(?!windows)|aarch64/.test(a));
+  const [, size, sha1, file] = archive?.match(/<size>(\d+)<.*?"sha1">(\w+)<.*?<url>([\w.-]+)</s) ?? [];
+  if (!file) throw new Error(`Google ya no ofrece «${part.name}».`);
+  return { ...part, url: new URL(file, part.url).href, size: Number(size), sha1, sha256: undefined };
+}
+
+// Devuelve el archivo ya comprobado. Si la descarga se cortó, sigue desde donde quedó. onBytes recibe lo bajado hasta ahora.
+async function download(part, onBytes) {
+  const { name, url, size } = part, zip = path.join(OWN_SDK, path.basename(url));
+  let got = fs.existsSync(zip) ? fs.statSync(zip).size : 0;
   if (got < size) {
-    const res = await fetch(BASE + file, got ? { headers: { Range: `bytes=${got}-` } } : {});
+    const res = await fetch(url, got ? { headers: { Range: `bytes=${got}-` } } : {}).catch(noInternet);
+    if (res.status === 404 && part.sha256) {
+      fs.rmSync(zip, { force: true });
+      return download(await currentVersion(part), onBytes);
+    }
     if (!res.ok) throw new Error(`No se pudo bajar «${name}»: Google respondió ${res.status}.`);
     if (res.status !== 206) got = 0; // mandó el archivo entero
     await pipeline(Readable.fromWeb(res.body), async function* (chunks) {
       for await (const chunk of chunks) { got += chunk.length; onBytes(got); yield chunk; }
-    }, fs.createWriteStream(dest, { flags: res.status === 206 ? 'a' : 'w' }));
+    }, fs.createWriteStream(zip, { flags: res.status === 206 ? 'a' : 'w' })).catch((error) => {
+      if (error instanceof TypeError) noInternet(); // así avisa fetch que se cortó; los errores del disco salen tal cual
+      throw error;
+    });
   }
-  if (await sha256(dest) === expected) return;
-  fs.rmSync(dest);
+  const algorithm = part.sha256 ? 'sha256' : 'sha1'; // el catálogo solo publica SHA-1
+  if (await hashOf(zip, algorithm) === part[algorithm]) return zip;
+  fs.rmSync(zip);
   throw new Error(`«${name}» llegó dañado. Vuelve a intentarlo.`);
 }
 
@@ -72,22 +109,23 @@ async function extract(zip, { dir }) {
     try { fs.renameSync(path.join(tmp, path.basename(dir)), target); break; } catch (error) { if (i === 20) throw error; await sleep(500); }
   }
   fs.rmSync(tmp, { recursive: true, force: true });
-  fs.rmSync(zip);
 }
 
 // onProgress recibe { name, step: 'bajando' | 'descomprimiendo', done, total } en bytes de toda la descarga
-async function install(onProgress) {
+async function install(onProgress, parts = missingParts()) {
   fs.mkdirSync(path.join(OWN_SDK, 'platforms'), { recursive: true }); // el emulador exige esta carpeta, aunque esté vacía
+  if (!licenseAccepted()) fs.writeFileSync(ACCEPTED, '');
   const { bavail, bsize } = fs.statfsSync(OWN_SDK);
   if (bavail * bsize < DISK_NEEDED) throw new Error(`Hacen falta ${DISK_NEEDED / 1e9} GB libres en el disco y quedan ${Math.floor(bavail * bsize / 1e9)}.`);
-  const parts = missingParts(), total = parts.reduce((sum, p) => sum + p.size, 0);
+  const total = parts.reduce((sum, p) => sum + p.size, 0);
   let before = 0;
   for (const part of parts) {
-    const zip = path.join(OWN_SDK, path.basename(part.file));
-    await download(part, zip, (got) => onProgress({ name: part.name, step: 'bajando', done: before + got, total }));
+    const beside = await besideInstaller(part);
+    const zip = beside ?? await download(part, (got) => onProgress({ name: part.name, step: 'bajando', done: before + got, total }));
     before += part.size;
     onProgress({ name: part.name, step: 'descomprimiendo', done: before, total });
     await extract(zip, part);
+    if (!beside) fs.rmSync(zip); // el que venía con el instalador no se toca
   }
 }
 
@@ -192,6 +230,6 @@ async function virtualizationProblem() {
 }
 
 module.exports = {
-  SDK, ADB, EMULATOR, TAR, PORT, SERIAL, PARTS, missingParts, install, thisPc, hardwareOptions, recommended, validHardware,
-  setIni, prepareAvd, firstBoot, emulatorArgs, emulatorEnv, parseRunning, runningEmulator, virtualizationProblem,
+  SDK, ADB, EMULATOR, TAR, PORT, SERIAL, PARTS, missingParts, licenseAccepted, fromCatalog, install, thisPc, hardwareOptions,
+  recommended, validHardware, setIni, prepareAvd, firstBoot, emulatorArgs, emulatorEnv, parseRunning, runningEmulator, virtualizationProblem,
 };

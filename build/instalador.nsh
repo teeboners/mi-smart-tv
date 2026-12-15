@@ -1,4 +1,18 @@
-﻿; Al desinstalar se pregunta si borrar también Android. electron-builder sigue en modo silencioso aunque se haya abierto con
+﻿; Quien instala con la ventana aceptó ahí la licencia de Google (licencia.txt): la TV baja Android apenas se abre, sin volver a
+; preguntar. Se anota la carpeta del instalador porque los archivos de Google pueden venir junto a él (ver componentes.js).
+!macro customInstall
+  ${ifNot} ${Silent}
+  ${andIfNot} ${isUpdated}
+    CreateDirectory "$LOCALAPPDATA\MiSmartTV"
+    FileOpen $0 "$LOCALAPPDATA\MiSmartTV\licencia-aceptada.txt" w
+    FileWriteUTF16LE $0 "$EXEDIR"
+    FileClose $0
+  ${endIf}
+  ; copia del instalador (113 MB) que electron-builder guarda para un actualizador automático que esta TV no tiene
+  RMDir /r "$LOCALAPPDATA\simulador-gtv-updater"
+!macroend
+
+; Al desinstalar se pregunta si borrar también Android. electron-builder sigue en modo silencioso aunque se haya abierto con
 ; ventana, así que se mira si de verdad se pidió /S: es lo que usa el instalador nuevo al actualizar, y ahí no se toca nada.
 !macro customUnInstall
   ${GetParameters} $R0

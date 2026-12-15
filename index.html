@@ -57,6 +57,7 @@
   .bar { grid-column: 1; height: 6px; background: #262b3a; border-radius: 3px; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .bar.busy i { width: 35% !important; animation: slide 1.2s infinite ease-in-out; }
+  #setup button:disabled { display: none; } /* ya está trabajando: no hay nada que apretar */
   @keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
   /* Android dentro de la TV, a pantalla completa */
   #android { position: fixed; inset: 0; z-index: 5; background: #000; user-select: none; }
@@ -262,10 +263,10 @@
   }
 
   // Enciende Android (o lo reinicia). Mientras tanto se ve la última lista de apps; la primera vez ofrece descargarlo.
-  async function boot(start = window.tv.startAndroid) {
+  async function boot(start = window.tv.startAndroid, wait = 'unos 15 segundos') {
     const missing = await window.tv.setupMissing();
-    if (missing.length) return openSetup(missing);
-    note('Encendiendo Android… tarda unos 15 segundos. Si eliges una app, se abre apenas termine.');
+    if (missing) return openSetup(missing);
+    note(`Encendiendo Android… tarda ${wait}. Si eliges una app, se abre apenas termine.`);
     try { await start(); } catch (e) { return note('⚠️ ' + errText(e)); }
     await refreshApps();
   }
@@ -566,10 +567,14 @@
   // Primera vez en este PC: descargar Android desde Google
   const setupForm = $('#setup form');
   const gb = (n) => (n / 1e9).toLocaleString('es', { maximumFractionDigits: 2 }) + ' GB';
-  function openSetup(missing) {
-    $('#setupSize').textContent = gb(missing.reduce((sum, part) => sum + part.size, 0));
+  function openSetup({ size, accepted }) {
+    $('#setupSize').textContent = gb(size);
     note('Falta descargar Android TV. Para hacerlo, usa «Reiniciar Android», más abajo.');
     openModal($('#setup'), setupForm.accept);
+    if (!accepted) return;
+    // la licencia ya se aceptó, casi siempre en el instalador: empieza o sigue sola
+    setupForm.accept.checked = true;
+    setupForm.querySelector('[type=submit]').click();
   }
   window.tv.onSetupProgress(({ name, step, done, total }) => {
     const bar = $('#setup .bar');
@@ -585,7 +590,7 @@
     try {
       await window.tv.setupInstall();
       closeModal();
-      boot();
+      boot(undefined, 'un par de minutos la primera vez');
     } catch (error) {
       $('#setup .bar').hidden = true;
       $('#setupState').textContent = '⚠️ ' + errText(error);

@@ -233,8 +233,11 @@ async function restartAndroid() {
 ipcMain.handle('android:start', () => startAndroid());
 ipcMain.handle('android:restart', () => restartAndroid());
 
-// primera vez en un PC sin Android: se baja de Google cuando el usuario acepta su licencia
-ipcMain.handle('setup:missing', () => android.missingParts().map(({ name, size }) => ({ name, size })));
+// primera vez en un PC sin Android: se baja de Google cuando el usuario acepta su licencia, en el instalador o en la TV
+ipcMain.handle('setup:missing', () => {
+  const size = android.missingParts().reduce((sum, part) => sum + part.size, 0);
+  return size && { size, accepted: android.licenseAccepted() };
+});
 ipcMain.handle('setup:install', () => android.install((progress) => send('setup:progress', progress)));
 
 async function gpuName() {
