@@ -1,9 +1,12 @@
-// Android dentro de la ventana de la TV: cliente mínimo del servidor de scrcpy (protocolo de scrcpy 4.1, doc/develop.md).
-// shortcut: habla el protocolo de scrcpy 4.1; si winget actualiza scrcpy y el servidor cambia el formato, revisar este archivo.
+// Cliente mínimo del servidor de scrcpy (doc/develop.md): mouse y teclado hacia Android, y su sonido al transmitir.
+// La imagen no pasa por aquí: la entrega el emulador (pantalla.js).
 const net = require('node:net');
+const path = require('node:path');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const H264 = 0x68323634; // "h264"
+// El servidor va incluido (android/scrcpy-server) y exige su versión exacta: al cambiarlo, cambiar también este número.
+const VERSION = '4.1';
+const SERVER = path.join(__dirname, 'android', 'scrcpy-server').replace('app.asar', 'app.asar.unpacked');
 
 // ---- Mensajes de control (de la TV a Android), big-endian ----
 
@@ -84,45 +87,6 @@ function inputMsgs(ev, size) {
   return [];
 }
 
-// ---- Video (de Android a la TV) ----
-// Primero el códec (4 bytes). Después, paquetes con cabecera de 12 bytes: de sesión (bit alto en 1: ancho y alto,
-// al empezar y al rotar) o de imagen (pts con banderas de configuración y de cuadro clave, tamaño y datos).
-const CONFIG = 1n << 62n, KEY = 1n << 61n, PTS = KEY - 1n;
-function videoReader({ onCodec, onSession, onPacket }) {
-  let buf = Buffer.alloc(0), codec = null;
-  return (chunk) => {
-    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-    if (codec === null) {
-      if (buf.length < 4) return;
-      codec = buf.readUInt32BE(0);
-      onCodec(codec);
-      buf = buf.subarray(4);
-    }
-    while (buf.length >= 12) {
-      if (buf[0] & 0x80) {
-        onSession(buf.readInt32BE(4), buf.readInt32BE(8));
-        buf = buf.subarray(12);
-        continue;
-      }
-      const size = buf.readUInt32BE(8);
-      if (buf.length < 12 + size) return;
-      const head = buf.readBigUInt64BE(0);
-      onPacket({ config: (head & CONFIG) !== 0n, key: (head & KEY) !== 0n, pts: Number(head & PTS), data: buf.subarray(12, 12 + size) });
-      buf = buf.subarray(12 + size);
-    }
-  };
-}
-
-// Códec para WebCodecs ("avc1.PPCCLL"): perfil, restricciones y nivel, leídos del SPS de la configuración.
-function avcCodec(config) {
-  for (let i = 0; i + 6 < config.length; i++) {
-    if (config[i] === 0 && config[i + 1] === 0 && config[i + 2] === 1 && (config[i + 3] & 0x1f) === 7) {
-      return 'avc1.' + [...config.subarray(i + 4, i + 7)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-  }
-  return 'avc1.42e01f'; // sin SPS legible: el decodificador igual lee el que viene dentro de los datos
-}
-
 // ---- Conexión ----
 
 // Con el túnel «forward», adb acepta la conexión aunque el servidor aún no escuche: vale cuando llega su byte de prueba.
@@ -140,77 +104,82 @@ function connectAndReadByte(port) {
   });
 }
 
-function connect(port) {
-  return new Promise((resolve, reject) => {
-    const s = net.connect(port, '127.0.0.1', () => { s.off('error', reject); resolve(s); });
-    s.once('error', reject);
-  });
-}
-
-// Sube el servidor, abre el túnel, arranca el servidor y conecta video y control.
-// onPacket recibe { codec, key, pts, data }: codec solo viene cuando hay que (re)configurar el decodificador.
-async function startMirror({ adb, adbSpawn, server, version, onPacket, onEnd }) {
+// Sube el servidor, abre el túnel, lo arranca y se conecta. Un servidor por uso: uno de control y otro de sonido.
+async function connectServer({ adb, adbSpawn, onEnd }, options) {
   const scid = Math.floor(Math.random() * 0x7fffffff).toString(16).padStart(8, '0');
-  await adb(['push', server, '/data/local/tmp/scrcpy-server.jar']);
+  await adb(['push', SERVER, '/data/local/tmp/scrcpy-server.jar']);
   const port = Number(await adb(['forward', 'tcp:0', `localabstract:scrcpy_${scid}`]));
   const log = [];
   const proc = adbSpawn(['shell', 'CLASSPATH=/data/local/tmp/scrcpy-server.jar', 'app_process', '/',
-    'com.genymobile.scrcpy.Server', version, `scid=${scid}`, 'log_level=warn', 'tunnel_forward=true',
-    'audio=false', 'video_codec=h264', 'max_fps=60', 'send_device_meta=false', 'clipboard_autosync=false']);
+    'com.genymobile.scrcpy.Server', VERSION, `scid=${scid}`, 'log_level=warn', 'tunnel_forward=true',
+    'video=false', 'send_device_meta=false', ...options]);
   for (const out of [proc.stdout, proc.stderr]) out.on('data', (d) => log.push(...String(d).split(/\r?\n/).filter(Boolean)));
   const lastLog = () => log.slice(-3).join('\n');
 
-  let video = null, control = null, stopped = false;
-  const size = { w: 0, h: 0 };
+  let first = null, stopped = false;
   const stop = () => {
     if (stopped) return;
     stopped = true;
-    video?.destroy();
-    control?.destroy();
+    first?.socket.destroy();
     proc.kill();
     adb(['forward', '--remove', `tcp:${port}`]).catch(() => {});
   };
-  const end = (why) => { if (!stopped) { stop(); onEnd(why || lastLog()); } };
-
-  let first = null;
-  try {
-    for (let i = 0; i < 100 && !first && proc.exitCode === null; i++) {
-      first = await connectAndReadByte(port).catch(() => null);
-      if (!first) await sleep(100);
-    }
-    if (!first) throw new Error('Android no empezó a transmitir la pantalla.');
-    video = first.socket;
-    control = await connect(port);
-  } catch (error) {
-    stop();
-    throw new Error([error.message, lastLog()].filter(Boolean).join('\n'));
+  for (let i = 0; i < 100 && !first && proc.exitCode === null; i++) {
+    first = await connectAndReadByte(port).catch(() => null);
+    if (!first) await sleep(100);
   }
+  if (!first) {
+    stop();
+    throw new Error(['Android no respondió al conectar el control.', lastLog()].filter(Boolean).join('\n'));
+  }
+  const end = () => { if (!stopped) { stop(); onEnd?.(lastLog()); } };
+  first.socket.on('close', end);
+  proc.on('exit', end);
+  return { ...first, stop, write: (b) => { if (!stopped) first.socket.write(b); } };
+}
 
-  let pendingConfig = null;
-  const read = videoReader({
-    onCodec: (id) => { if (id !== H264) end(`Android no pudo transmitir la pantalla (código ${id}).`); },
-    onSession: (w, h) => { size.w = w; size.h = h; },
-    onPacket: (p) => {
-      if (p.config) { pendingConfig = Buffer.from(p.data); return; }
-      // como hace scrcpy: la configuración (SPS y PPS) viaja pegada al cuadro siguiente
-      const data = pendingConfig ? Buffer.concat([pendingConfig, p.data]) : p.data;
-      onPacket({ codec: pendingConfig && avcCodec(pendingConfig), key: p.key, pts: p.pts, data });
-      pendingConfig = null;
-    },
-  });
-  video.on('data', read).on('close', () => end());
-  control.on('data', () => {}).on('close', () => end()).on('error', () => {}); // lo que manda Android (portapapeles) se descarta
-  proc.on('exit', () => end());
-  if (first.rest.length) read(first.rest);
-  video.resume();
-
-  const send = (msgs) => { if (!stopped) for (const m of msgs) control.write(m); };
+// opts: { adb, adbSpawn, onEnd }
+async function startControl(opts) {
+  const [server, wm] = await Promise.all([
+    connectServer(opts, ['audio=false', 'clipboard_autosync=false']),
+    opts.adb(['shell', 'wm', 'size']),
+  ]);
+  const [w, h] = wm.match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
+  server.socket.on('data', () => {}).resume(); // lo que manda Android (portapapeles) se descarta
+  const send = (msgs) => msgs.forEach(server.write);
   return {
-    input: (ev) => send(inputMsgs(ev, size)),
+    input: (ev) => send(inputMsgs(ev, { w, h })),
     key: (code) => send([keyMsg(0, code), keyMsg(1, code)]),
     text: (text) => send(textMsgs(String(text))),
-    stop,
+    stop: server.stop,
   };
 }
 
-module.exports = { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, videoReader, avcCodec, startMirror };
+// Sonido en crudo: 4 bytes de códec y paquetes con cabecera de 12 bytes (hora y tamaño).
+function audioReader(onPcm) {
+  let buf = Buffer.alloc(0), started = false;
+  return (chunk) => {
+    buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+    if (!started) {
+      if (buf.length < 4) return;
+      started = true;
+      buf = buf.subarray(4);
+    }
+    while (buf.length >= 12 && buf.length >= 12 + buf.readUInt32BE(8)) {
+      const end = 12 + buf.readUInt32BE(8);
+      onPcm(buf.subarray(12, end));
+      buf = buf.subarray(end);
+    }
+  };
+}
+
+// Mientras se captura, Android manda el sonido aquí y deja de sonar en el PC, como en un Cast de verdad. 48 kHz, estéreo, 16 bits.
+async function startAudio({ onPcm, ...opts }) {
+  const server = await connectServer(opts, ['control=false', 'audio_codec=raw', 'audio_source=output']);
+  const read = audioReader(onPcm);
+  if (server.rest.length) read(server.rest);
+  server.socket.on('data', read).resume();
+  return { stop: server.stop };
+}
+
+module.exports = { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, audioReader, startControl, startAudio };

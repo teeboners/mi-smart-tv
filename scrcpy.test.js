@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, videoReader, avcCodec } = require('./mirror');
+const { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, audioReader } = require('./scrcpy');
 
 test('mensajes de control con el formato de scrcpy 4.1', () => {
   assert.equal(keyMsg(0, 4).toString('hex'), '0000' + '00000004' + '00000000' + '00000000');
@@ -22,28 +22,13 @@ test('el texto largo se parte en trozos de hasta 300 bytes sin cortar caracteres
   assert.equal(Buffer.concat(msgs.map((m) => m.subarray(5))).toString(), 'ñ'.repeat(200));
 });
 
-test('lee códec, sesión y paquetes aunque lleguen byte a byte', () => {
-  const events = [];
-  const read = videoReader({
-    onCodec: (c) => events.push(['codec', c]),
-    onSession: (w, h) => events.push(['sesión', w, h]),
-    onPacket: (p) => events.push(['paquete', p.config, p.key, p.pts, p.data.toString('hex')]),
-  });
-  const stream = Buffer.from(
-    '68323634' // h264
-    + '80000000' + '00000780' + '00000438' // sesión 1920x1080
-    + '4000000000000000' + '00000002' + 'abcd' // configuración
-    + '2000000000000064' + '00000001' + 'ef', // cuadro clave, pts 100
-    'hex');
+test('lee el sonido aunque llegue byte a byte', () => {
+  const pcm = [];
+  const read = audioReader((p) => pcm.push(p.toString('hex')));
+  const packet = (data) => '0000000000000064' + (data.length / 2).toString(16).padStart(8, '0') + data; // hora, tamaño y muestras
+  const stream = Buffer.from('00726177' + packet('01020304') + packet('0506') + packet(''), 'hex'); // códec "raw"
   for (const byte of stream) read(Buffer.from([byte]));
-  assert.deepEqual(events, [
-    ['codec', 0x68323634], ['sesión', 1920, 1080], ['paquete', true, false, 0, 'abcd'], ['paquete', false, true, 100, 'ef'],
-  ]);
-});
-
-test('códec para WebCodecs a partir del SPS', () => {
-  assert.equal(avcCodec(Buffer.from('000000016742c01e' + 'ff', 'hex')), 'avc1.42c01e');
-  assert.equal(avcCodec(Buffer.from('0000', 'hex')), 'avc1.42e01f');
+  assert.deepEqual(pcm, ['01020304', '0506', '']);
 });
 
 test('eventos de la ventana: posición en fracciones y lo inválido se ignora', () => {
