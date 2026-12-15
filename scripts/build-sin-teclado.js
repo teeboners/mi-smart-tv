@@ -1,4 +1,5 @@
-// Compila el teclado vacío (carpeta android/) a android/sin-teclado.apk con las herramientas del SDK y el JDK del PATH.
+// Compila lo propio de Android (carpeta android/: el teclado vacío y el lector de apps) a android/sin-teclado.apk,
+// con las herramientas del SDK y el JDK del PATH.
 // Uso: node scripts/build-sin-teclado.js
 const { execFileSync, execSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -19,9 +20,10 @@ const run = (file, args) => (file.endsWith('.bat')
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sin-teclado-'));
 try {
-  run('javac', ['-source', '8', '-target', '8', '-nowarn', '-Xlint:-options', '-bootclasspath', JAR, '-d', tmp, path.join(SRC, 'SinTeclado.java')]);
+  run('javac', ['-source', '8', '-target', '8', '-nowarn', '-Xlint:-options', '-bootclasspath', JAR, '-d', tmp,
+    ...['SinTeclado.java', 'Apps.java'].map((f) => path.join(SRC, f))]);
   run(path.join(BT, 'd8.bat'), ['--release', '--lib', JAR, '--min-api', '26', '--output', tmp,
-    path.join(tmp, 'mismarttv', 'sinteclado', 'SinTeclado.class')]);
+    ...['SinTeclado.class', 'Apps.class'].map((f) => path.join(tmp, 'mismarttv', 'sinteclado', f))]);
   run(path.join(BT, 'aapt2.exe'), ['compile', '--dir', path.join(SRC, 'res'), '-o', path.join(tmp, 'res.zip')]);
   run(path.join(BT, 'aapt2.exe'), ['link', '-o', path.join(tmp, 'base.apk'), '-I', JAR, '--manifest', path.join(SRC, 'AndroidManifest.xml'),
     '--min-sdk-version', '26', '--target-sdk-version', '36', '--version-code', '1', '--version-name', '1.0', path.join(tmp, 'res.zip')]);
