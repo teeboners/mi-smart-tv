@@ -20,6 +20,18 @@ Funciona con cualquier app: manda la imagen y el sonido de Android, con unos 2 s
 
 La primera vez, Windows pide permiso de administrador para dejar entrar conexiones de la red local; sin eso el otro aparato no puede leer la imagen. Si igual no empieza, revisa que ambos estén en la misma red y que el router no separe el Wi-Fi del cable.
 
+### Sala por internet, con chat
+
+Para ver junto con gente que no está en tu casa: **Transmitir → Sala por internet**. Eliges cuántas personas pueden entrar (hasta 10, sin contarte) y, si quieres, una contraseña. La TV muestra un enlace `https://….trycloudflare.com/…` para copiarlo y mandarlo.
+
+- Quien abre el enlace escribe su nombre (y la contraseña, si pusiste una) y ve lo mismo que tú, con sonido. Tú sigues oyendo en el PC. Una app puede no dejar grabar su sonido (suelen ser las de películas con protección, que tampoco dejan ver su imagen): en la sala se ve sin sonido.
+- **Chat:** con el botón 💬, arriba en el menú y en la barra de la app. Con el chat cerrado, los mensajes aparecen como aviso.
+- **Al día con el anfitrión:** la página del invitado muestra cuánto va detrás de ti, en milisegundos, y se pone al día sola, acelerando un poco. **🔄 Resincronizar** la deja al día de inmediato. Probado en este PC: unos 0,75 s detrás, y los invitados a menos de 0,05 s entre ellos. Por internet se suma lo que tarde la red.
+- El enlace existe solo mientras la sala esté abierta: lo terminan **⏹ Cerrar la sala**, cerrar la TV o reiniciar Android. Con la sala llena no entra nadie más hasta que alguien salga.
+- Se ve en Chrome o Edge, en un PC o en Android. En iPhone solo funciona el chat: Safari no reproduce este formato de video.
+- Cada persona usa hasta 4 Mb/s de tu subida a internet y algo de la tarjeta gráfica (con 10, menos del 10 % del procesador en un i7-13700).
+- La primera vez se bajan 53 MB: `cloudflared`, de Cloudflare. El enlace es gratis y sin cuenta, pero Cloudflare no promete que siempre esté disponible.
+
 ## Rendimiento
 
 En **Sistema → Rendimiento** se elige cuánto del PC usa Android. Lo recomendado se calcula para cada PC. Guardar reinicia Android y cierra las apps abiertas, sin borrar nada.
@@ -55,6 +67,9 @@ La presencia de una pantalla o un proceso no garantiza que funcionen la cuenta, 
 - **Arranque siempre en frío** (`-no-snapshot`). El arranque rápido del emulador guarda una foto de Android al cerrar. Si el PC se apagaba con la TV abierta, la foto quedaba dañada; el encendido siguiente se colgaba y al cerrarlo se guardaba ya colgado, así que se repetía para siempre.
 - **Imagen:** el emulador la entrega sin comprimir por memoria compartida y avisa cada cuadro por gRPC, con clave y solo dentro del PC (`pantalla.js`). Cerca del primer cuadro reemplaza el archivo compartido: hay que seguir al nuevo.
 - **Mouse, teclado y sonido al transmitir:** servidor de scrcpy 4.1, incluido en `android/`. Exige su versión exacta: al cambiarlo, cambiar también `VERSION` en `scrcpy.js`.
+- **Grabación para transmitir:** cada aparato que mira tiene su propia grabación (`pantalla.js`), así cada uno empieza al día. Lleva un silencio de fondo: sin sonido, Chromium no entrega tampoco la imagen, y Android tarda en mandarlo o puede no mandarlo nunca.
+- **Sala por internet:** `sala.js` sirve la página (`sala.html`), el chat (Server-Sent Events) y la imagen de cada invitado, solo dentro del PC (127.0.0.1). De afuera se llega por un *quick tunnel* de Cloudflare (`tunel.js`): `cloudflared` 2026.11.2, con versión y SHA-256 fijos, en `%LOCALAPPDATA%\MiSmartTV\cloudflared`. Corre con su propia carpeta de usuario para no leer un `~/.cloudflared/config.yml` del PC, y con su propio nombre de proceso, así se cierra uno que haya quedado abierto sin tocar otro cloudflared.
+- **Sincronía de la sala:** la grabación avisa la hora en que empezó y la página mide la diferencia de relojes con `/hora` (la consulta más rápida de 5), así calcula cuánto va detrás. Graba un cuadro completo por segundo (`videoKeyFrameIntervalDuration`); sin eso salen cada 3,3 s y ponerse al día dejaba la imagen quieta hasta el siguiente.
 - **Sin el formato de Google:** al encender se desactiva el inicio de Google TV y se activa un teclado vacío propio, porque el de Google se abre en pantalla aunque haya teclado físico. Para deshacerlo, quitar esas órdenes de `unlockInstalls` en `main.js` y ejecutar `adb -s emulator-5580 shell pm enable com.google.android.tvlauncher` y `adb -s emulator-5580 shell ime reset`.
 - **Sin «Borrar caché»** en el menú de las apps: en este Android, adb no tiene el permiso `INTERNAL_DELETE_CACHE_FILES` y el pedido queda sin respuesta.
 - **APK sin firma:** se firman solas si el PC tiene las herramientas de desarrollo de Android y Java; si no, se avisa.
