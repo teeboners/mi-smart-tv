@@ -189,18 +189,24 @@
     <button class="focusable" type="button" name="copy" hidden>📋 Copiar el enlace</button>
     <button class="focusable danger" type="button" name="stop">⏹ Dejar de transmitir</button>
     <button class="focusable second" type="button" name="link">🔗 Verlo en un navegador (celular, PC, otra tele)</button>
-    <button class="focusable second" type="button" name="room">👥 Sala por internet, con chat</button>
+    <button class="focusable second" type="button" name="room">👥 Sala con chat: por internet o en tu red</button>
     <button class="focusable second" type="button" name="wireless">🖥 Pantalla inalámbrica de Windows (Miracast)</button>
   </form>
 </div>
 <div id="room" class="modal">
   <form>
-    <h3>👥 Sala por internet</h3>
+    <h3>👥 Sala con chat</h3>
     <p>Quien tenga el enlace ve lo mismo que tú, con sonido, y chatea contigo. El enlace deja de existir al cerrar la sala.</p>
+    <label>Cómo entran <select class="focusable" name="way">
+      <option value="ip">Por tu internet: directo a este PC, con tu IP pública</option>
+      <option value="url">Por un enlace de Cloudflare: sin tocar el router</option>
+      <option value="lan">En tu red: conectados al wifi o cable de la casa</option>
+    </select></label>
+    <small id="wayNote"></small>
     <label>Personas que pueden entrar, sin contarte <select class="focusable" name="max"></select></label>
     <label>Contraseña (opcional) <input class="focusable" name="password" maxlength="64" autocomplete="off" placeholder="Sin contraseña"></label>
     <button class="focusable" type="submit">Crear la sala</button>
-    <small>El enlace pasa por Cloudflare, gratis y sin cuenta. Se ve en Chrome o Edge, en un PC o en Android; en iPhone solo funciona el chat. Cada persona usa unos 4 Mb/s de tu subida a internet.</small>
+    <small>Se ve en Chrome o Edge, en un PC o en Android; en iPhone solo funciona el chat.</small>
   </form>
 </div>
 <aside id="chat" hidden aria-label="Chat de la sala">
@@ -561,7 +567,8 @@
 
   // Transmitir: lo que se ve y se oye en Android, en otro aparato de la red
   const castBox = $('#cast'), castForm = $('#cast form');
-  let castState = null; // { name, link, room } mientras se transmite; room: { max, password } si es una sala por internet
+  // castState: { name, link, room } mientras se transmite; room: { max, password, way, notes } si es una sala
+  let castState = null;
   const castFocus = () => (!castState ? castForm.link : castState.room ? castForm.copy : castForm.stop);
   function renderCast(info) {
     const { link, room } = castState ?? {};
@@ -569,7 +576,8 @@
       ? `Sala abierta para ${room.max} ${room.max === 1 ? 'persona' : 'personas'}${room.password ? ', con contraseña' : ''}. Comparte este enlace: ${link}`
       : link ? `Abre ${link} en el navegador del otro aparato. Tiene que estar en la misma red que este PC.`
       : `Transmitiendo en ${castState.name}. El sonido sale allá y la imagen llega con un par de segundos de retraso.`;
-    $('#castList').replaceChildren();
+    // lo que el anfitrión tiene que saber de esa forma de compartir (abrir el puerto a mano, IP a la vista…)
+    $('#castList').replaceChildren(...(room?.notes ?? []).map((note) => Object.assign(document.createElement('small'), { textContent: note })));
     castForm.stop.hidden = !castState;
     castForm.stop.textContent = room ? '⏹ Cerrar la sala' : '⏹ Dejar de transmitir';
     castForm.copy.hidden = !room;
@@ -612,14 +620,22 @@
     openCast();
   });
 
-  // Sala por internet: se elige cuántos pueden entrar y, si se quiere, una contraseña
+  // Sala: cómo entran, cuántos pueden entrar y, si se quiere, una contraseña
   const roomForm = $('#room form');
   roomForm.max.replaceChildren(...Array.from({ length: 10 }, (_, i) => new Option(String(i + 1), String(i + 1), false, i === 3)));
-  castForm.room.addEventListener('click', () => { closeModal(); openModal($('#room'), roomForm.max); });
+  const WAY_NOTES = {
+    ip: 'Desde cualquier lugar, con tu propio internet. Windows te pide permiso de administrador para abrir un puerto y, si tu router no lo abre solo, la TV te dice cómo hacerlo. Cada persona usa hasta 4 Mb/s de tu subida.',
+    url: 'Desde cualquier lugar, aunque no puedas tocar el router. Pasa por Cloudflare, gratis y sin cuenta; la primera vez se bajan 53 MB. Cada persona usa hasta 4 Mb/s de tu subida.',
+    lan: 'Solo para quienes estén conectados a tu misma red. Windows te pide permiso la primera vez.',
+  };
+  const showWayNote = () => { $('#wayNote').textContent = WAY_NOTES[roomForm.way.value]; };
+  roomForm.way.addEventListener('change', showWayNote);
+  showWayNote();
+  castForm.room.addEventListener('click', () => { closeModal(); openModal($('#room'), roomForm.way); });
   roomForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     closeModal();
-    const options = { max: Number(roomForm.max.value), password: roomForm.password.value };
+    const options = { way: roomForm.way.value, max: Number(roomForm.max.value), password: roomForm.password.value };
     roomForm.password.value = '';
     await busy('👥 Abriendo la sala… tarda unos segundos', () => window.tv.roomOpen(options));
   });

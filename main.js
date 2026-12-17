@@ -8,6 +8,7 @@ const { createAdb, launchApp } = require('./android-launcher');
 const { findDevices, castTo, serveTv, lanAddress } = require('./cast');
 const android = require('./componentes');
 const { allowInFirewall, enableVirtualization } = require('./permisos');
+const router = require('./router');
 const { MAX_PEOPLE, LIMITS, serveRoom } = require('./sala');
 const { startControl, startAudio } = require('./scrcpy');
 const tunnel = require('./tunel');
@@ -325,13 +326,49 @@ ipcMain.handle('android:appAction', async (_e, pkg, action) => {
 // día no deje la imagen congelada esperando el siguiente (el grabador los pone cada 3,3 s).
 const ROOM_VIDEO = { videoBitsPerSecond: 4e6, videoKeyFrameIntervalDuration: 1000 };
 
+// Una sala se comparte de tres formas (way): por tu internet (ip), por un enlace de Cloudflare (url) o en tu red (lan).
+// Por ip y lan escucha en un puerto fijo, para que el que se abrió a mano en el router sirva para todas las salas; por url
+// escucha solo dentro del PC y de afuera se llega por el túnel.
+const ROOM_PORT = 8098;
+const ROOM_WAYS = ['ip', 'url', 'lan'];
+// Abre el camino para entrar: devuelve el enlace, los avisos para el anfitrión y cómo cerrarlo. onCut: el túnel se cortó.
+async function shareRoom({ code, port }, way, onCut) {
+  if (way === 'url') {
+    const link = await tunnel.openTunnel(port, onCut);
+    return { link: `${link.url}/${code}`, notes: [], close: link.close };
+  }
+  const lanIp = await lanAddress(), home = `http://${lanIp}:${ROOM_PORT}/${code}`;
+  if (way === 'lan') return { link: home, notes: ['Solo entra quien esté conectado a tu misma red, por wifi o cable.'] };
+  const notes = [];
+  // a la vez: sin UPnP, buscar el router tarda 2,5 s. Si después falla la IP pública, el puerto no queda abierto en el router
+  const opening = router.openPort(ROOM_PORT).catch((error) => { notes.push(`⚠️ ${error.message}`); return null; });
+  const ip = await router.publicIp().catch(async (error) => { await (await opening)?.close(); throw error; });
+  const opened = await opening;
+  if (opened) notes.push(`✅ Tu router abrió solo el puerto ${ROOM_PORT}.`);
+  else {
+    const gateway = await router.defaultGateway();
+    notes.push(`⚠️ Tu router no abrió el puerto solo (no tiene UPnP o está apagado). Entra a su configuración${gateway ? ` (http://${gateway})` : ''} `
+      + `y redirige el puerto TCP ${ROOM_PORT} a este PC (${lanIp}). Se hace una vez y sirve para todas las salas.`);
+  }
+  // el router no está directo en internet: otro router delante o la IP compartida del proveedor (CGNAT)
+  if (opened?.external && opened.external !== ip) {
+    notes.push(`⚠️ Tu router tiene la IP ${opened.external} y en internet se te ve como ${ip}: hay otro router delante o tu proveedor comparte la IP. Así, desde afuera no se puede entrar.`);
+  }
+  notes.push(`En tu casa entra con ${home}: muchos routers no dejan usar la IP pública desde adentro.`,
+    'Quien tenga el enlace ve tu IP pública, y la conexión no va cifrada: no uses una contraseña que uses en otra parte.');
+  return { link: `http://${ip}:${ROOM_PORT}/${code}`, notes, close: opened?.close };
+}
+
 // Sirve para cualquier app: manda lo que se ve y se oye en Android. Cada aparato que mira pide el video por su cuenta;
 // mientras haya alguno, el sonido sale allá y no en el PC (en la sala, en los dos lados: el anfitrión mira con los demás).
-// room: { max, password } para una sala por internet, con enlace público y chat; sin room, el video es para la red de la casa.
-let casting = null; // { name, server, receiver, audio, awake, tunnel }
+// room: { max, password, way } para una sala, con chat; sin room, el video es para la red de la casa.
+let casting = null; // { name, server, receiver, audio, awake, share }
 async function openCast(name, ip, room) {
   await startAndroid();
-  if (!room) await allowInFirewall(process.execPath); // la sala escucha solo dentro del PC: de afuera llega por el túnel
+  // la sala por url escucha solo dentro del PC; la de tu internet abre a cualquier dirección solo su puerto
+  if (!room || room.way === 'lan') await allowInFirewall(process.execPath);
+  if (room?.way === 'ip') await allowInFirewall(process.execPath, ROOM_PORT);
+  if (room) stopCast(); // la de antes suelta el puerto fijo antes de abrir la nueva
   const c = { name };
   const viewers = {
     onViewer(id) {
@@ -353,9 +390,11 @@ async function openCast(name, ip, room) {
   };
   if (!room) c.server = await serveTv(viewers);
   else {
-    c.server = await serveRoom({ ...room, ...viewers, onEvent: (event) => send('room:event', event) });
+    const url = room.way === 'url';
+    c.server = await serveRoom({ max: room.max, password: room.password, ...viewers, onEvent: (event) => send('room:event', event),
+      proxied: url, ...(!url && { host: '0.0.0.0', port: ROOM_PORT }) });
     try {
-      c.tunnel = await tunnel.openTunnel(c.server.port, (why) => { if (casting === c) stopCast(`se cortó el enlace público (${why}).`); });
+      c.share = await shareRoom(c.server, room.way, (why) => { if (casting === c) stopCast(`se cortó el enlace público (${why}).`); });
     } catch (error) {
       c.server.close();
       throw error;
@@ -365,8 +404,8 @@ async function openCast(name, ip, room) {
   c.awake = powerSaveBlocker.start('prevent-app-suspension');
   casting = c;
   send('cast:state', {
-    name, link: room ? `${c.tunnel.url}/${c.server.code}` : ip && `http://${ip}${c.server.path}`,
-    room: room && { max: room.max, password: Boolean(room.password) },
+    name, link: room ? c.share.link : ip && `http://${ip}${c.server.path}`,
+    room: room && { max: room.max, password: Boolean(room.password), way: room.way, notes: c.share.notes },
   });
   return c;
 }
@@ -378,8 +417,8 @@ function stopCast(why) {
   c.receiver?.stop();
   c.server.close();
   // medio segundo para que a los de la sala les llegue «se cerró»; al apagar la TV no se espera, o quedaría abierto
-  if (closing) c.tunnel?.close();
-  else setTimeout(() => c.tunnel?.close(), 500);
+  if (closing) c.share?.close?.();
+  else setTimeout(() => c.share?.close?.(), 500);
   send('cast:state', null);
   if (why) toast(`📡 ${c.name}: ${why}`);
 }
@@ -402,19 +441,22 @@ ipcMain.handle('cast:stop', () => stopCast());
 ipcMain.on('cast:chunk', (_e, id, data) => casting?.server.write(id, data));
 ipcMain.on('cast:started', (_e, id, time) => casting?.server.started?.(id, Number(time)));
 
-// Sala por internet: lo que se ve en la TV, con chat, para quien tenga el enlace. Dura mientras esté abierta.
-ipcMain.handle('room:open', async (_e, { max, password } = {}) => {
+// Sala: lo que se ve en la TV, con chat, para quien tenga el enlace. Dura mientras esté abierta.
+ipcMain.handle('room:open', async (_e, { max, password, way } = {}) => {
   max = Number(max);
   if (!Number.isInteger(max) || max < 1 || max > MAX_PEOPLE) throw new Error('Cantidad de personas inválida');
+  if (!ROOM_WAYS.includes(way)) throw new Error('Forma de compartir inválida');
   password = typeof password === 'string' && password.trim() ? password : '';
   if (password.length > LIMITS.password) throw new Error(`La contraseña puede tener hasta ${LIMITS.password} letras`);
   let shown = 0;
-  await tunnel.ensureCloudflared((part) => {
-    if (Date.now() - shown < 500) return;
-    shown = Date.now();
-    toast(`⬇️ Preparando el enlace público (solo la primera vez)… ${Math.round(part * 100)} %`);
-  });
-  await openCast('la sala', null, { max, password });
+  if (way === 'url') {
+    await tunnel.ensureCloudflared((part) => {
+      if (Date.now() - shown < 500) return;
+      shown = Date.now();
+      toast(`⬇️ Preparando el enlace de Cloudflare (solo la primera vez)… ${Math.round(part * 100)} %`);
+    });
+  }
+  await openCast('la sala', null, { max, password, way });
 });
 ipcMain.handle('room:say', (_e, text) => casting?.server.say?.(String(text)));
 ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(String(text)));
