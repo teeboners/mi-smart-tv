@@ -8,7 +8,9 @@ const { createAdb, launchApp } = require('./android-launcher');
 const { findDevices, castTo, serveTv, lanAddress } = require('./cast');
 const android = require('./componentes');
 const { allowInFirewall, enableVirtualization } = require('./permisos');
+const { MAX_PEOPLE, LIMITS, serveRoom } = require('./sala');
 const { startControl, startAudio } = require('./scrcpy');
+const tunnel = require('./tunel');
 
 const { SDK, ADB, SERIAL, TAR } = android;
 // una sola TV abierta: dos a la vez pelearían por el mismo Android
@@ -319,18 +321,23 @@ ipcMain.handle('android:appAction', async (_e, pkg, action) => {
 
 // ---- Transmitir a otro aparato ----
 
+// En la sala se sube por internet una imagen por persona: 4 Mb/s. Y un cuadro completo por segundo, para que ponerse al
+// día no deje la imagen congelada esperando el siguiente (el grabador los pone cada 3,3 s).
+const ROOM_VIDEO = { videoBitsPerSecond: 4e6, videoKeyFrameIntervalDuration: 1000 };
+
 // Sirve para cualquier app: manda lo que se ve y se oye en Android. Cada aparato que mira pide el video por su cuenta;
-// mientras haya alguno, el sonido sale allá y no en el PC.
-let casting = null; // { name, server, receiver, audio, awake }
-async function openCast(name, ip) {
+// mientras haya alguno, el sonido sale allá y no en el PC (en la sala, en los dos lados: el anfitrión mira con los demás).
+// room: { max, password } para una sala por internet, con enlace público y chat; sin room, el video es para la red de la casa.
+let casting = null; // { name, server, receiver, audio, awake, tunnel }
+async function openCast(name, ip, room) {
   await startAndroid();
-  await allowInFirewall(process.execPath);
+  if (!room) await allowInFirewall(process.execPath); // la sala escucha solo dentro del PC: de afuera llega por el túnel
   const c = { name };
-  c.server = await serveTv({
+  const viewers = {
     onViewer(id) {
-      send('cast:viewer', id, imageSource());
+      send('cast:viewer', id, imageSource(), room && ROOM_VIDEO);
       let first = true;
-      c.audio ??= startAudio({ adb: adbArgs, adbSpawn, onPcm(pcm) {
+      c.audio ??= startAudio({ adb: adbArgs, adbSpawn, dup: Boolean(room), onPcm(pcm) {
         // esta salida tiene su propio volumen (parte en 3 de 15) y Android recién se cambia a ella al empezar a mandar sonido
         if (first) adbQuick(['shell', FULL_VOLUME]).catch(() => {});
         first = false;
@@ -343,11 +350,24 @@ async function openCast(name, ip) {
       c.audio?.then((audio) => audio?.stop());
       c.audio = null;
     },
-  });
+  };
+  if (!room) c.server = await serveTv(viewers);
+  else {
+    c.server = await serveRoom({ ...room, ...viewers, onEvent: (event) => send('room:event', event) });
+    try {
+      c.tunnel = await tunnel.openTunnel(c.server.port, (why) => { if (casting === c) stopCast(`se cortó el enlace público (${why}).`); });
+    } catch (error) {
+      c.server.close();
+      throw error;
+    }
+  }
   stopCast(); // una transmisión a la vez: la nueva reemplaza a la anterior
   c.awake = powerSaveBlocker.start('prevent-app-suspension');
   casting = c;
-  send('cast:state', { name, link: ip && `http://${ip}${c.server.path}` });
+  send('cast:state', {
+    name, link: room ? `${c.tunnel.url}/${c.server.code}` : ip && `http://${ip}${c.server.path}`,
+    room: room && { max: room.max, password: Boolean(room.password) },
+  });
   return c;
 }
 function stopCast(why) {
@@ -357,6 +377,9 @@ function stopCast(why) {
   powerSaveBlocker.stop(c.awake);
   c.receiver?.stop();
   c.server.close();
+  // medio segundo para que a los de la sala les llegue «se cerró»; al apagar la TV no se espera, o quedaría abierto
+  if (closing) c.tunnel?.close();
+  else setTimeout(() => c.tunnel?.close(), 500);
   send('cast:state', null);
   if (why) toast(`📡 ${c.name}: ${why}`);
 }
@@ -377,6 +400,24 @@ ipcMain.handle('cast:start', async (_e, { host, name }) => {
 ipcMain.handle('cast:link', async () => { await openCast('el enlace', await lanAddress()); });
 ipcMain.handle('cast:stop', () => stopCast());
 ipcMain.on('cast:chunk', (_e, id, data) => casting?.server.write(id, data));
+ipcMain.on('cast:started', (_e, id, time) => casting?.server.started?.(id, Number(time)));
+
+// Sala por internet: lo que se ve en la TV, con chat, para quien tenga el enlace. Dura mientras esté abierta.
+ipcMain.handle('room:open', async (_e, { max, password } = {}) => {
+  max = Number(max);
+  if (!Number.isInteger(max) || max < 1 || max > MAX_PEOPLE) throw new Error('Cantidad de personas inválida');
+  password = typeof password === 'string' && password.trim() ? password : '';
+  if (password.length > LIMITS.password) throw new Error(`La contraseña puede tener hasta ${LIMITS.password} letras`);
+  let shown = 0;
+  await tunnel.ensureCloudflared((part) => {
+    if (Date.now() - shown < 500) return;
+    shown = Date.now();
+    toast(`⬇️ Preparando el enlace público (solo la primera vez)… ${Math.round(part * 100)} %`);
+  });
+  await openCast('la sala', null, { max, password });
+});
+ipcMain.handle('room:say', (_e, text) => casting?.server.say?.(String(text)));
+ipcMain.handle('clipboard:write', (_e, text) => clipboard.writeText(String(text)));
 // pantalla inalámbrica de Windows (Miracast), para teles sin Google Cast: muestra el PC completo
 ipcMain.handle('cast:wireless', () => shell.openExternal('ms-settings-connectabledevices:devicediscovery'));
 
@@ -608,6 +649,7 @@ app.whenReady().then(() => {
   watchDownloads();
   interceptDownloads();
   watchSystemDialogs();
+  if (fs.existsSync(tunnel.EXE)) tunnel.closeOrphans(); // un enlace de una sala que quedó abierta si la TV se cerró de golpe
 });
 app.on('second-instance', () => { if (win && !closing) { win.restore(); focusTv(); } });
 app.on('window-all-closed', () => app.quit());

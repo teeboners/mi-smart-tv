@@ -134,15 +134,20 @@ function attachScreen(ipc, getCanvas) {
     if (!stopImage) { const canvas = getCanvas(); canvas.width = canvas.width; } // que la próxima app no parta con el último cuadro de esta
   });
 
-  ipc.on('cast:viewer', (_e, id, c) => {
+  // options: lo que cambia del grabador para este aparato (en la sala, menos bitrate y un cuadro completo por segundo)
+  ipc.on('cast:viewer', (_e, id, c, options) => {
     conn = c;
     audio ??= audioTrack();
     const canvas = getCanvas();
     const rec = new MediaRecorder(new MediaStream([...canvas.captureStream(30).getVideoTracks(), ...audio.tracks]),
-      { mimeType: CAST_TYPE, videoBitsPerSecond: 8e6, audioBitsPerSecond: 160e3 });
+      { mimeType: CAST_TYPE, videoBitsPerSecond: 8e6, audioBitsPerSecond: 160e3, ...options });
     let queue = Promise.resolve(); // en orden: cada trozo se lee por separado
     rec.ondataavailable = (e) => { queue = queue.then(async () => ipc.send('cast:chunk', id, new Uint8Array(await e.data.arrayBuffer()))); };
+    // El segundo 0 de esta imagen, en la hora del PC: la sala calcula con eso cuánto va detrás cada uno. Se toma al
+    // pedir la grabación y no en «start», que Chromium dispara recién con el primer trozo ya comprimido.
+    const startedAt = Date.now();
     rec.start(100);
+    ipc.send('cast:started', id, startedAt);
     recorders.set(id, rec);
     sync();
     // con la pantalla quieta Android no manda cuadros y el otro aparato se quedaría cargando: se repite el último

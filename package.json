@@ -25,6 +25,7 @@
       "*.js",
       "!*.test.js",
       "index.html",
+      "sala.html",
       "android/scrcpy-server*",
       "android/sin-teclado.apk"
     ],

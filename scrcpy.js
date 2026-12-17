@@ -174,12 +174,15 @@ function audioReader(onPcm) {
 }
 
 // Mientras se captura, Android manda el sonido aquí y deja de sonar en el PC, como en un Cast de verdad. 48 kHz, estéreo, 16 bits.
-async function startAudio({ onPcm, ...opts }) {
-  const server = await connectServer(opts, ['control=false', 'audio_codec=raw', 'audio_source=output']);
+// dup: sigue sonando también en el PC (en la sala, el anfitrión mira con los demás). scrcpy solo lo hace con la captura
+// «playback» (Android 13 o más), en la que una app puede no dejar grabar su sonido: ahí la sala la ve sin sonido.
+const audioSource = (dup) => (dup ? ['audio_source=playback', 'audio_dup=true'] : ['audio_source=output']);
+async function startAudio({ onPcm, dup, ...opts }) {
+  const server = await connectServer(opts, ['control=false', 'audio_codec=raw', ...audioSource(dup)]);
   const read = audioReader(onPcm);
   if (server.rest.length) read(server.rest);
   server.socket.on('data', read).resume();
   return { stop: server.stop };
 }
 
-module.exports = { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, audioReader, startControl, startAudio };
+module.exports = { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, audioReader, audioSource, startControl, startAudio };
