@@ -85,6 +85,11 @@ const CAST_TYPE = 'video/x-matroska;codecs=avc1.640029,opus';
 function audioTrack() {
   const ctx = new AudioContext({ sampleRate: 48000 });
   const out = ctx.createMediaStreamDestination();
+  // Silencio de fondo: el grabador no entrega nada (tampoco la imagen) hasta tener sonido, y Android tarda en mandarlo
+  // o puede no mandarlo nunca si falla su captura.
+  const silence = new ConstantSourceNode(ctx, { offset: 0 });
+  silence.connect(out);
+  silence.start();
   let next = 0;
   return {
     tracks: out.stream.getAudioTracks(),
