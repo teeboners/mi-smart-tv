@@ -63,7 +63,7 @@ test('solo se entra con el código, un nombre y la contraseña, y hasta llenar l
     assert.deepEqual(await join('Ana', 'mala').then((r) => [r.status, r.data.error]), [403, 'Contraseña incorrecta.']);
     const ana = await join('Ana', 'secreto');
     assert.equal(ana.status, 200);
-    assert.match(ana.setCookie, new RegExp(`^sala=[\\w-]{32}; Path=/${room.code}; HttpOnly; Secure; SameSite=Strict$`));
+    assert.match(ana.setCookie, new RegExp(`^sala=[\\w-]{32}; Path=/${room.code}; HttpOnly; SameSite=Strict$`)); // por http: sin «Secure»
     assert.deepEqual(await join('Luis', 'secreto').then((r) => [r.status, r.data.error]), [403, 'La sala está llena.']);
     // recargar la página no le quita el lugar ni la hace pasar de nuevo por la puerta
     const again = await call('/entrar', { body: { nombre: 'Otro' }, cookie: ana.cookie });
@@ -80,12 +80,30 @@ test('solo se entra con el código, un nombre y la contraseña, y hasta llenar l
 });
 
 test('cinco contraseñas malas seguidas hacen esperar un minuto a esa conexión, no a las demás', async () => {
-  const { room, join } = await openRoom({ password: 'secreto' });
+  const { room, join } = await openRoom({ password: 'secreto', proxied: true });
   try {
     for (let i = 0; i < 5; i++) assert.equal((await join('Ana', `mala${i}`, '203.0.113.7')).status, 403);
     assert.equal((await join('Ana', 'secreto', '203.0.113.7')).status, 429);
-    assert.equal((await join('Luis', 'secreto', '198.51.100.2')).status, 200);
+    const luis = await join('Luis', 'secreto', '198.51.100.2');
+    assert.equal(luis.status, 200);
+    assert.match(luis.setCookie, /; HttpOnly; SameSite=Strict; Secure$/); // por el túnel la sala va con https
   } finally { room.close(); }
+});
+
+test('sin túnel, inventar el encabezado de Cloudflare no sirve para seguir probando contraseñas', async () => {
+  const { room, join } = await openRoom({ password: 'secreto' });
+  try {
+    for (let i = 0; i < 5; i++) assert.equal((await join('Ana', `mala${i}`, `203.0.113.${i}`)).status, 403);
+    assert.equal((await join('Ana', 'secreto', '198.51.100.2')).status, 429); // cuenta la conexión de verdad
+  } finally { room.close(); }
+});
+
+test('si otro programa usa el puerto fijo de la sala, lo dice', async () => {
+  const first = await serveRoom({ max: 1, onViewer() {}, onLeave() {} });
+  try {
+    await assert.rejects(serveRoom({ max: 1, onViewer() {}, onLeave() {}, port: first.port }),
+      new RegExp(`^Error: Otro programa está usando el puerto ${first.port}: ciérralo y vuelve a abrir la sala\\.$`));
+  } finally { first.close(); }
 });
 
 test('el chat llega a todos y al anfitrión, y quien entra después ve lo anterior', async () => {

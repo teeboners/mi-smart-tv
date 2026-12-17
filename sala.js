@@ -51,7 +51,9 @@ function readJson(req) {
 // max: personas que pueden estar a la vez, sin contar al anfitrión. onViewer/onLeave/write funcionan como en serveTv,
 // con una imagen por persona. onEvent recibe lo mismo que el chat de los que miran, para mostrarlo en la TV.
 // grace: un corte breve (cambio de wifi) no saca a nadie, porque el chat se reconecta solo.
-async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () => {}, grace = 10000 }) {
+// host y port: dónde escucha. proxied: se entra solo por el túnel de Cloudflare (con https, y la IP de quien entra viene
+// en un encabezado); sin túnel, ese encabezado lo podría inventar cualquiera y la conexión es http, sin cifrar.
+async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () => {}, grace = 10000, host = '127.0.0.1', port = 0, proxied = false }) {
   const code = randomCode(12);
   const members = new Map(); // clave de la cookie → { name, streams, video, gone, last }
   const viewers = new Map(); // número de imagen → { member, write }
@@ -87,7 +89,7 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
 
   async function join(req, res, me) {
     if (me) return send(res, 200, { nombre: me.name }); // recargó la página: sigue con su lugar
-    const ip = req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress;
+    const ip = (proxied && req.headers['cf-connecting-ip']) || req.socket.remoteAddress;
     if (tries.get(ip)?.until > Date.now()) return send(res, 429, { error: 'Demasiados intentos. Espera un minuto y vuelve a probar.' });
     const body = await readJson(req);
     const name = clean(body.nombre, LIMITS.name);
@@ -105,7 +107,8 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
     const m = { name, streams: new Set(), video: null, gone: null, last: 0 };
     members.set(token, m);
     leaveLater(token, m); // si nunca llega a abrir el chat, el lugar se libera solo
-    res.setHeader('Set-Cookie', `sala=${token}; Path=/${code}; HttpOnly; Secure; SameSite=Strict`);
+    // con «Secure», un navegador no guarda la cookie que llega por http: solo se pone cuando la sala va por https
+    res.setHeader('Set-Cookie', `sala=${token}; Path=/${code}; HttpOnly; SameSite=Strict${proxied ? '; Secure' : ''}`);
     send(res, 200, { nombre: name });
     announce(`${name} entró`);
   }
@@ -172,7 +175,10 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
       if (!res.headersSent && !res.destroyed) send(res, 400, { error: error.message });
     }
   });
-  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve)).catch((error) => {
+    clearInterval(beat);
+    throw error.code === 'EADDRINUSE' ? new Error(`Otro programa está usando el puerto ${port}: ciérralo y vuelve a abrir la sala.`) : error;
+  });
 
   return {
     code,
