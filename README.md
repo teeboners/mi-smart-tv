@@ -29,6 +29,7 @@ Si Google retira alguno, se baja la versión vigente de su catálogo.
 - **Apps oficiales:** Play Store, YouTube, YouTube Music, Spotify, Twitch y Kick. La primera vez se entra con una cuenta de Google y se instalan desde Play Store.
 - **Mis apps:** todo lo instalado. Con clic derecho: abrir, transmitir, forzar cierre, borrar datos o desinstalar.
 - **Transmitir:** cualquier app, en un Chromecast, una tele con Google Cast, un navegador de la red o una pantalla Miracast.
+- **Sala con chat:** un enlace temporal para ver lo mismo que tú, con chat, cupo y contraseña opcional. Se entra por tu propio internet (tu IP pública), por un enlace de Cloudflare o desde tu red.
 - **Rendimiento:** RAM, núcleos, tarjeta gráfica y resolución que puede usar Android.
 - **Reiniciar Android:** si algo quedó trabado. No borra nada.
 
@@ -53,8 +54,11 @@ Si el PC ya tiene el SDK de Android con el emulador y la imagen `system-images;a
 | `componentes.js` | Busca o descarga Android, crea la TV virtual y aplica el hardware elegido. |
 | `scrcpy.js` | Mouse, teclado y sonido, con el servidor de scrcpy incluido en `android/`. |
 | `cast.js`, `proto.js` | Busca receptores Google Cast, les habla y les entrega el video. |
+| `sala.js`, `sala.html` | Sala con chat: entrada con cupo y contraseña, chat e imagen para cada invitado, y la página que abren. |
+| `router.js` | Sala por tu internet: la IP pública y el puerto abierto en el router con UPnP. |
+| `tunel.js` | Sala por un enlace de Cloudflare, con `cloudflared` (se baja la primera vez). |
 | `permisos.js` | Regla del firewall y virtualización de Windows; siempre preguntan antes. |
 | `android-launcher.js` | adb y apertura de apps con detección de caídas. |
 | `android/` | Teclado vacío y lector de apps propios. Para compilarlos: `node scripts/build-sin-teclado.js`. |
 
-Android, el emulador y Play Store son de Google y no van en este repositorio ni en el instalador: su licencia no permite redistribuirlos. `android/scrcpy-server` es de [scrcpy](https://github.com/Genymobile/scrcpy) (Apache 2.0). Los logos del menú vienen de [Simple Icons](https://simpleicons.org) y son marcas de sus dueños.
+Android, el emulador y Play Store son de Google y no van en este repositorio ni en el instalador: su licencia no permite redistribuirlos. `android/scrcpy-server` es de [scrcpy](https://github.com/Genymobile/scrcpy) (Apache 2.0). `cloudflared` es de [Cloudflare](https://github.com/cloudflare/cloudflared) (Apache 2.0): no va en el instalador, se baja de sus versiones publicadas la primera vez que se crea una sala por Cloudflare. Los logos del menú vienen de [Simple Icons](https://simpleicons.org) y son marcas de sus dueños.

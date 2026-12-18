@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sala · Mi Smart TV</title>
+<style>
+  :root { --accent: #7c5cff; --bg: #0b0d12; --fg: #f2f3f7; --muted: #9aa0b4; --tile: #1a1e29; --line: #262b3a; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 'Segoe UI', system-ui, sans-serif; }
+  [hidden] { display: none !important; }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; border-radius: 10px; padding: 10px 16px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.second { background: var(--tile); }
+  button:disabled { opacity: .6; cursor: wait; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  input { width: 100%; padding: 11px 12px; border-radius: 10px; border: 1px solid #333a4d; background: #0f121a; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; } h1 b { color: var(--accent); }
+
+  #join { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+  #join form { width: min(380px, 100%); background: var(--tile); padding: 28px; border-radius: 16px; display: grid; gap: 14px; }
+  label { display: grid; gap: 6px; color: var(--muted); font-size: 14px; }
+  .err { margin: 0; color: #ff8a8a; min-height: 1.45em; }
+
+  #room { height: 100%; display: grid; grid-template: auto 1fr / 1fr 340px; }
+  #bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  #delay { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #stage { position: relative; min-height: 0; background: #000; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #notice { position: absolute; left: 16px; right: 16px; bottom: 16px; margin: 0 auto; max-width: 520px; padding: 12px 16px;
+            border-radius: 12px; background: #000d; display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; }
+  #chat { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; border-left: 1px solid var(--line); }
+  #people { margin: 0; padding: 10px 14px; color: var(--muted); font-size: 14px; border-bottom: 1px solid var(--line); }
+  #msgs { list-style: none; margin: 0; padding: 12px 14px; overflow-y: auto; display: grid; gap: 8px; align-content: start; overflow-wrap: anywhere; }
+  #msgs .host { color: var(--accent); } #msgs .sys { color: var(--muted); font-size: 14px; }
+  #send { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
+  @media (max-width: 800px) {
+    #room { grid-template: auto auto 1fr / 1fr; }
+    #bar { flex-wrap: wrap; }
+    #stage { aspect-ratio: 16 / 9; }
+    #chat { border-left: 0; }
+  }
+</style>
+</head>
+<body>
+<main id="join">
+  <form>
+    <h1><b>Mi Smart TV</b> · Sala</h1>
+    <label>Tu nombre <input name="nombre" maxlength="24" autocomplete="nickname" required></label>
+    <label id="claveBox" hidden>Contraseña <input name="clave" type="password" maxlength="64" autocomplete="off"></label>
+    <p class="err" role="alert"></p>
+    <button>Entrar</button>
+  </form>
+</main>
+<div id="room" hidden>
+  <header id="bar">
+    <h1><b>Mi Smart TV</b> · Sala</h1>
+    <span id="delay"></span>
+    <button id="resync" class="second" title="Pide la imagen de nuevo y la deja al día con la del anfitrión">🔄 Resincronizar</button>
+  </header>
+  <section id="stage">
+    <video id="v" playsinline controls></video>
+    <p id="notice" hidden></p>
+  </section>
+  <aside id="chat">
+    <p id="people"></p>
+    <ol id="msgs" aria-live="polite"></ol>
+    <form id="send"><input name="texto" maxlength="500" placeholder="Escribe un mensaje…" autocomplete="off" aria-label="Mensaje"><button>Enviar</button></form>
+  </aside>
+</div>
+<script>
+  const base = location.pathname.replace(/\/+$/, '');
+  const $ = (s) => document.querySelector(s);
+  const joinForm = $('#join form'), v = $('#v'), msgs = $('#msgs'), sendForm = $('#send');
+  // Safari (y todo navegador de iPhone) no reproduce este formato: ahí funciona solo el chat
+  const canPlay = v.canPlayType('video/x-matroska; codecs="avc1.640029, opus"') !== '';
+
+  async function api(path, body) {
+    const res = await fetch(base + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'La sala no responde: puede que se haya cerrado.');
+    return data;
+  }
+  function notice(text, button) {
+    const box = $('#notice');
+    box.hidden = !text;
+    box.replaceChildren(text);
+    if (button) box.append(Object.assign(document.createElement('button'), { type: 'button', textContent: button.label, onclick: button.run }));
+  }
+
+  // ---- Entrar ----
+  const joinError = (text) => { joinForm.querySelector('.err').textContent = text; };
+  async function load() {
+    try {
+      const info = await api('/info');
+      if (info.yo) return enter(); // recargó la página: ya tenía su lugar
+      $('#claveBox').hidden = !info.clave;
+      joinForm.clave.required = info.clave;
+      joinForm.nombre.value = localStorage.getItem('nombre') ?? '';
+      if (info.gente >= info.max) joinError('La sala está llena por ahora.');
+      joinForm.nombre.focus();
+    } catch (error) { joinError(error.message); }
+  }
+  joinForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = joinForm.querySelector('button');
+    button.disabled = true;
+    try {
+      const { nombre } = await api('/entrar', { nombre: joinForm.nombre.value, clave: joinForm.clave.value });
+      try { localStorage.setItem('nombre', nombre); } catch { /* sin guardar: la próxima vez lo escribe de nuevo */ }
+      enter();
+    } catch (error) { joinError(error.message); } finally { button.disabled = false; }
+  });
+  function enter() {
+    $('#join').hidden = true;
+    $('#room').hidden = false;
+    openChat();
+    measureClock();
+    if (canPlay) startVideo();
+    else notice('Este navegador no puede mostrar la imagen. Abre el enlace en Chrome o Edge; el chat sí funciona aquí.');
+  }
+
+  // ---- Chat ----
+  let closed = false;
+  function openChat() {
+    const events = new EventSource(base + '/chat');
+    events.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      if (data.tipo === 'hola') {
+        msgs.replaceChildren();
+        data.mensajes.forEach(addMessage);
+        people(data.gente, data.max);
+        if (data.inicio) gotStart(data.inicio);
+      }
+      if (data.tipo === 'mensaje') addMessage(data);
+      if (data.tipo === 'gente') people(data.gente, data.max);
+      if (data.tipo === 'inicio') gotStart(data);
+      if (data.tipo === 'cerrada') end('El anfitrión cerró la sala.');
+    };
+    // se reconecta solo tras un corte breve; si queda cerrado, la sala ya no existe o se cortó internet
+    events.onerror = () => { if (events.readyState === EventSource.CLOSED) end('Se perdió la conexión con la sala.', true); };
+    function end(text, retry) {
+      if (closed) return;
+      closed = true;
+      events.close();
+      stopVideo();
+      notice(text, retry && { label: 'Reintentar', run: () => location.reload() });
+    }
+  }
+  function addMessage({ de, texto, anfitrion, sistema }) {
+    const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
+    const li = document.createElement('li');
+    if (sistema) { li.className = 'sys'; li.textContent = texto; } else {
+      const who = Object.assign(document.createElement('b'), { textContent: anfitrion ? `${de} 👑` : de });
+      if (anfitrion) who.className = 'host';
+      li.append(who, ' ', texto);
+    }
+    msgs.append(li);
+    if (atBottom) msgs.scrollTop = msgs.scrollHeight;
+  }
+  function people(list, max) { $('#people').textContent = `👥 ${list.length} de ${max}: ${list.join(', ')}`; }
+  sendForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const texto = sendForm.texto.value.trim();
+    if (!texto) return;
+    try { await api('/chat', { texto }); sendForm.texto.value = ''; } catch (error) { addMessage({ sistema: true, texto: `⚠️ ${error.message}` }); }
+  });
+
+  // ---- Imagen al día con la del anfitrión ----
+  // Hora del anfitrión menos la de aquí, con la consulta más rápida de 5: el error queda en la mitad de lo que tarda la red.
+  // Hasta medirlo, el retraso no se calcula: el reloj de este aparato puede estar a minutos del anfitrión.
+  let clockOffset = 0, clockReady = false, start = null, nonce = '';
+  async function measureClock() {
+    let best = Infinity;
+    for (let i = 0; i < 5; i++) {
+      const sent = performance.now();
+      const { ahora } = await api('/hora').catch(() => ({}));
+      const now = performance.now(), rtt = now - sent;
+      if (ahora && rtt < best) { best = rtt; clockOffset = ahora + rtt / 2 - (performance.timeOrigin + now); clockReady = true; }
+    }
+  }
+  const hostNow = () => performance.timeOrigin + performance.now() + clockOffset;
+  // la grabación de esta imagen empezó a la hora t del anfitrión (n distingue la imagen actual de una anterior)
+  function gotStart({ t, n }) { if (n === nonce) start = t; }
+
+  let retryTimer;
+  function startVideo() {
+    clearTimeout(retryTimer);
+    nonce = Math.random().toString(36).slice(2);
+    start = null;
+    v.src = `${base}/tv?n=${nonce}`;
+    play();
+  }
+  function stopVideo() { clearTimeout(retryTimer); v.removeAttribute('src'); v.load(); }
+  async function play() {
+    try { await v.play(); } catch (error) {
+      if (error.name !== 'NotAllowedError') return; // otra imagen la reemplazó mientras empezaba
+      // al volver a la página sin hacer clic, el navegador solo deja empezar en silencio
+      v.muted = true;
+      v.play().catch(() => {});
+      notice('El navegador empezó sin sonido.', { label: '🔊 Activar sonido', run() { v.muted = false; notice(''); } });
+    }
+  }
+  // si la imagen se corta (la red se trabó, el anfitrión reinició Android), se pide otra al día
+  const retry = () => { if (!closed && v.getAttribute('src')) { clearTimeout(retryTimer); retryTimer = setTimeout(startVideo, 2000); } };
+  v.addEventListener('error', retry);
+  v.addEventListener('ended', retry);
+  // Se mantiene LIVE s detrás de lo último que llegó: con menos, cualquier atraso de la red frena la imagen.
+  const LIVE = 0.3;
+  // ms que va detrás de lo que ve el anfitrión; null mientras no se sabe
+  const behindHost = () => (start && clockReady ? hostNow() - start - v.currentTime * 1000 : null);
+  // Si lo que falta para el vivo ya llegó, salta (hay un cuadro completo por segundo: es casi inmediato). Si todavía
+  // viene en camino (tras una pausa larga o una red trabada), saltar no alcanza: pide una imagen nueva, ya al día.
+  let reloaded = 0;
+  function catchUp() {
+    const edge = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0, lag = behindHost();
+    if (v.readyState < 3 || (lag !== null && lag - (edge - v.currentTime) * 1000 > 2000)) {
+      reloaded = Date.now();
+      return startVideo();
+    }
+    v.currentTime = edge - LIVE;
+    play();
+  }
+  $('#resync').addEventListener('click', () => { if (!closed && canPlay) { measureClock(); catchUp(); } });
+
+  // Para alcanzar el vivo acelera en proporción a lo atrasado (hasta 1,5×), sin saltos que se noten. Solo se pone al día
+  // de golpe si quedó muy atrás, y como mucho una vez cada 15 s: con una conexión que no da abasto no serviría de nada.
+  const ms = (n) => (n < 1000 ? `${Math.max(0, Math.round(n))} ms` : `${(n / 1000).toLocaleString('es', { maximumFractionDigits: 1 })} s`);
+  setInterval(() => {
+    const delay = $('#delay');
+    if (!v.getAttribute('src')) return void (delay.textContent = '');
+    if (v.paused) return void (delay.textContent = '⏸ En pausa');
+    if (v.seeking || v.readyState < 3 || !v.buffered.length) return void (delay.textContent = '⏳ Cargando la imagen…');
+    const late = v.buffered.end(v.buffered.length - 1) - v.currentTime - LIVE, lag = behindHost();
+    if ((late > 3 || lag > 4000) && Date.now() - reloaded > 15000) catchUp();
+    else v.playbackRate = late > 0.2 ? Math.min(1.5, 1 + late / 2) : late < -0.15 ? 0.95 : 1;
+    delay.textContent = lag === null ? '⏱ Midiendo…' : `⏱ ${ms(lag)} detrás del anfitrión`;
+  }, 250);
+
+  load();
+</script>
+</body>
+</html>

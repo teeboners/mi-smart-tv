@@ -1,6 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, audioReader } = require('./scrcpy');
+const { keyMsg, textMsgs, touchMsg, scrollMsg, inputMsgs, audioReader, audioSource } = require('./scrcpy');
+
+test('el sonido sigue en el PC solo con la captura «playback»: con «output» Android lo saca de los parlantes', () => {
+  assert.deepEqual(audioSource(false), ['audio_source=output']);
+  assert.deepEqual(audioSource(true), ['audio_source=playback', 'audio_dup=true']);
+});
 
 test('mensajes de control con el formato de scrcpy 4.1', () => {
   assert.equal(keyMsg(0, 4).toString('hex'), '0000' + '00000004' + '00000000' + '00000000');

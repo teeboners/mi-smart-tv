@@ -15,16 +15,21 @@ async function runAsAdmin(script) {
 }
 
 // Al transmitir, el otro aparato lee el video de este PC y Windows bloquea lo que entra: se permite solo desde la red local.
+// Con port (la sala por internet), además se abre ese puerto a cualquier dirección, y solo ese.
 // El nombre lleva una marca de la ruta, para saber si la regla es de este programa sin leer textos traducidos.
 const psText = (s) => `'${s.replace(/'/g, "''")}'`;
-function firewallRule(program) {
-  const name = `Mi Smart TV (transmitir ${crypto.createHash('sha1').update(program.toLowerCase()).digest('hex').slice(0, 6)})`;
-  // primero se quitan las de este programa: si alguna vez se rechazó el aviso de Windows, quedó una que bloquea y esa manda
-  return { name, script: `Get-NetFirewallApplicationFilter -Program ${psText(program)} -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule; `
-    + `New-NetFirewallRule -DisplayName ${psText(name)} -Direction Inbound -Action Allow -Profile Any -RemoteAddress LocalSubnet -Program ${psText(program)}` };
+function firewallRule(program, port) {
+  const tag = crypto.createHash('sha1').update(program.toLowerCase()).digest('hex').slice(0, 6);
+  const name = port ? `Mi Smart TV (sala ${tag})` : `Mi Smart TV (transmitir ${tag})`;
+  const scope = port ? `-Protocol TCP -LocalPort ${Number(port)} -RemoteAddress Any` : '-RemoteAddress LocalSubnet';
+  // Antes se quitan los bloqueos de este programa: si alguna vez se rechazó el aviso de Windows, quedó uno y ese manda.
+  // Las otras reglas que permiten (la de la casa o la de la sala) se dejan.
+  return { name, script: `Get-NetFirewallApplicationFilter -Program ${psText(program)} -ErrorAction SilentlyContinue | Get-NetFirewallRule | Where-Object Action -eq 'Block' | Remove-NetFirewallRule; `
+    + `Remove-NetFirewallRule -DisplayName ${psText(name)} -ErrorAction SilentlyContinue; `
+    + `New-NetFirewallRule -DisplayName ${psText(name)} -Direction Inbound -Action Allow -Profile Any ${scope} -Program ${psText(program)}` };
 }
-async function allowInFirewall(program) {
-  const { name, script } = firewallRule(program);
+async function allowInFirewall(program, port) {
+  const { name, script } = firewallRule(program, port);
   const { code } = await exec('netsh', ['advfirewall', 'firewall', 'show', 'rule', `name=${name}`]);
   if (code !== 0) await runAsAdmin(script);
 }

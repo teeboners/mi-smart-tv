@@ -147,9 +147,27 @@ const PAGE = (code) => `<!doctype html><html lang="es"><meta charset="utf-8"><me
 <video id="v" playsinline controls hidden style="width:100vw;height:100vh"></video>
 <button onclick="v.hidden=false;v.src='/${code}/tv';v.play();this.remove()" style="font:600 22px system-ui;padding:20px 40px;border:0;border-radius:40px;background:#7c5cff;color:#fff">▶ Ver Mi Smart TV</button>`;
 
+const randomCode = (length) => Array.from(crypto.randomBytes(length), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+
+// Entrega el video a un aparato que mira: lo primero se junta hasta tener la cabecera completa (unos 230 bytes) para
+// corregirla, y al que se quedó pegado se le corta en vez de juntar video en memoria sin límite.
+function videoWriter(res, limit = 32e6) {
+  let head = Buffer.alloc(0);
+  return (chunk) => {
+    if (head) {
+      head = Buffer.concat([head, chunk]);
+      if (head.length < 1000) return;
+      chunk = fixHeader(head);
+      head = null;
+    }
+    res.write(chunk);
+    if (res.writableLength > limit) res.destroy();
+  };
+}
+
 // Cada aparato que mira tiene un número; el código del enlace evita que cualquiera de la red entre sin que se lo den.
 async function serveTv({ onViewer, onLeave }) {
-  const code = Array.from(crypto.randomBytes(6), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+  const code = randomCode(6);
   const viewers = new Map();
   let next = 1;
   const server = http.createServer((req, res) => {
@@ -160,7 +178,7 @@ async function serveTv({ onViewer, onLeave }) {
     if (req.method !== 'GET' || req.url !== `/${code}/tv`) return res.writeHead(404).end();
     const id = next++;
     res.writeHead(200, { 'Content-Type': 'video/x-matroska', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
-    viewers.set(id, { res, head: Buffer.alloc(0) });
+    viewers.set(id, videoWriter(res));
     res.on('close', () => { viewers.delete(id); onLeave(id, viewers.size); });
     onViewer(id);
   });
@@ -171,19 +189,7 @@ async function serveTv({ onViewer, onLeave }) {
   });
   return {
     path: `:${server.address().port}/${code}`,
-    write(id, chunk) {
-      const viewer = viewers.get(id);
-      if (!viewer) return;
-      const { res } = viewer;
-      if (viewer.head) { // lo primero se junta hasta tener la cabecera completa (unos 230 bytes)
-        viewer.head = Buffer.concat([viewer.head, chunk]);
-        if (viewer.head.length < 1000) return;
-        chunk = fixHeader(viewer.head);
-        viewer.head = null;
-      }
-      res.write(chunk);
-      if (res.writableLength > 32e6) res.destroy(); // quedó pegado: no se junta video en memoria sin límite
-    },
+    write: (id, chunk) => viewers.get(id)?.(chunk),
     close() { server.close(); server.closeAllConnections(); },
   };
 }
@@ -195,4 +201,4 @@ const lanAddress = () => new Promise((resolve, reject) => {
   s.connect(53, '8.8.8.8', () => { resolve(s.address().address); s.close(); });
 });
 
-module.exports = { findDevices, castMessage, castReader, castTo, fixHeader, serveTv, lanAddress };
+module.exports = { findDevices, castMessage, castReader, castTo, fixHeader, randomCode, videoWriter, serveTv, lanAddress };

@@ -73,6 +73,18 @@
   .abar b { flex: 1; text-align: center; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .abar .on { background: var(--accent); } .abar .danger { background: #5a1d24; } .abar .danger:hover { background: #7a2630; }
   #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
+  /* chat de la sala: flota a la derecha, también sobre Android; debajo de los paneles y los avisos */
+  #chat { position: fixed; top: 80px; right: 16px; bottom: 16px; width: min(360px, calc(100vw - 32px)); z-index: 8;
+          display: grid; grid-template-rows: auto 1fr auto; background: #0b0d12f2; border-radius: 16px; box-shadow: 0 12px 40px #000a; }
+  .chat-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #262b3a; }
+  .chat-head b { flex: 1; font-weight: 600; } .chat-head small { display: block; color: var(--muted); font-weight: 400; font-size: 13px; }
+  #chatList { list-style: none; margin: 0; padding: 12px 16px; overflow-y: auto; display: grid; gap: 8px; align-content: start;
+              overflow-wrap: anywhere; scrollbar-width: thin; }
+  #chatList .host { color: var(--accent); } #chatList .sys { color: var(--muted); font-size: 14px; }
+  #chat form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #262b3a; }
+  #chat input { flex: 1; min-width: 0; font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #333a4d; background: #0f121a; color: var(--fg); }
+  #chat button { font: inherit; border: 0; border-radius: 8px; padding: 8px 14px; background: var(--accent); color: #fff; cursor: pointer; }
+  #chat .chat-head button { background: var(--tile); padding: 6px 10px; }
 </style>
 </head>
 <body>
@@ -81,6 +93,7 @@
   <div class="top-right">
     <div id="clock"></div>
     <button class="pill focusable on castOn" data-action="cast" title="Transmitiendo: detener o cambiar" hidden>📡</button>
+    <button class="pill focusable chatOn" data-action="chat" title="Chat de la sala" hidden>💬</button>
     <button class="pill focusable" data-action="fullscreen" title="Pantalla completa (F11)">⛶</button>
     <button class="pill focusable power" data-action="quit" title="Apagar">⏻</button>
   </div>
@@ -123,7 +136,8 @@
       <button data-k="ok" title="Aceptar">OK</button>
     </span>
     <b id="appName">Android</b>
-    <button data-k="cast" id="castBtn" title="Ver esta app en otra tele, un Chromecast o un navegador">📡 Transmitir</button>
+    <button data-k="chat" id="chatBtn" title="Chat de la sala" hidden>💬 Chat</button>
+    <button data-k="cast" id="castBtn" title="Ver esta app en otra tele, un Chromecast, un navegador o una sala por internet">📡 Transmitir</button>
     <button data-k="fullscreen" id="fsBtn" title="También con F11">⛶ Pantalla completa</button>
     <button data-k="tv" title="La app sigue abierta">⌂ Volver a la TV</button>
     <button data-k="kill" class="danger">✕ Cerrar app</button>
@@ -172,11 +186,34 @@
     <h3>📡 Transmitir en otro aparato</h3>
     <p id="castInfo"></p>
     <div id="castList" class="list"></div>
+    <button class="focusable" type="button" name="copy" hidden>📋 Copiar el enlace</button>
     <button class="focusable danger" type="button" name="stop">⏹ Dejar de transmitir</button>
     <button class="focusable second" type="button" name="link">🔗 Verlo en un navegador (celular, PC, otra tele)</button>
+    <button class="focusable second" type="button" name="room">👥 Sala con chat: por internet o en tu red</button>
     <button class="focusable second" type="button" name="wireless">🖥 Pantalla inalámbrica de Windows (Miracast)</button>
   </form>
 </div>
+<div id="room" class="modal">
+  <form>
+    <h3>👥 Sala con chat</h3>
+    <p>Quien tenga el enlace ve lo mismo que tú, con sonido, y chatea contigo. El enlace deja de existir al cerrar la sala.</p>
+    <label>Cómo entran <select class="focusable" name="way">
+      <option value="ip">Por tu internet: directo a este PC, con tu IP pública</option>
+      <option value="url">Por un enlace de Cloudflare: sin tocar el router</option>
+      <option value="lan">En tu red: conectados al wifi o cable de la casa</option>
+    </select></label>
+    <small id="wayNote"></small>
+    <label>Personas que pueden entrar, sin contarte <select class="focusable" name="max"></select></label>
+    <label>Contraseña (opcional) <input class="focusable" name="password" maxlength="64" autocomplete="off" placeholder="Sin contraseña"></label>
+    <button class="focusable" type="submit">Crear la sala</button>
+    <small>Se ve en Chrome o Edge, en un PC o en Android; en iPhone solo funciona el chat.</small>
+  </form>
+</div>
+<aside id="chat" hidden aria-label="Chat de la sala">
+  <div class="chat-head"><b>💬 Sala <small id="chatPeople"></small></b><button type="button" name="close" title="Cerrar el chat (Esc)">✕</button></div>
+  <ol id="chatList" aria-live="polite"></ol>
+  <form><input name="text" maxlength="500" placeholder="Escribe a la sala…" autocomplete="off" aria-label="Mensaje para la sala"><button>Enviar</button></form>
+</aside>
 <div id="setup" class="modal">
   <form class="wide">
     <h3>Preparar tu TV</h3>
@@ -281,7 +318,8 @@
     restart: () => boot(window.tv.restartAndroid),
     hardware: openHardware,
     cast: openCast,
-    settings: () => { form.name.value = prefs.name; form.accent.value = prefs.accent; openModal(settings, form.name); },
+    chat: () => toggleChat(),
+    settings:() => { form.name.value = prefs.name; form.accent.value = prefs.accent; openModal(settings, form.name); },
   };
 
   document.addEventListener('click', (e) => {
@@ -401,7 +439,7 @@
   const AKEYS = { Escape: 4, Enter: 66, Backspace: 67, Delete: 112, Tab: 61, ArrowUp: 19, ArrowDown: 20,
     ArrowLeft: 21, ArrowRight: 22, Home: 122, End: 123, PageUp: 92, PageDown: 93 };
   function androidKey(e) {
-    if (!androidOn || $('.modal.open') || e.key === 'F11') return;
+    if (!androidOn || $('.modal.open') || e.key === 'F11' || chat.contains(e.target)) return; // en el chat se escribe al chat
     e.preventDefault();
     e.stopImmediatePropagation(); // la navegación de la TV no ve estas teclas
     const code = AKEYS[e.key];
@@ -421,6 +459,7 @@
     const k = e.target.closest('button')?.dataset.k;
     if (k === 'fullscreen') window.tv.toggleFullscreen();
     else if (k === 'cast') openCast();
+    else if (k === 'chat') toggleChat();
     else if (k) window.tv.androidAction(k);
   });
   window.tv.onFullscreen((on) => { $('#fsBtn').textContent = on ? '⛶ Salir de pantalla completa' : '⛶ Pantalla completa'; });
@@ -528,19 +567,25 @@
 
   // Transmitir: lo que se ve y se oye en Android, en otro aparato de la red
   const castBox = $('#cast'), castForm = $('#cast form');
-  let castState = null; // { name, link } mientras se transmite
+  // castState: { name, link, room } mientras se transmite; room: { max, password, way, notes } si es una sala
+  let castState = null;
+  const castFocus = () => (!castState ? castForm.link : castState.room ? castForm.copy : castForm.stop);
   function renderCast(info) {
-    const link = castState?.link;
-    $('#castInfo').textContent = !castState ? info : link
-      ? `Abre ${link} en el navegador del otro aparato. Tiene que estar en la misma red que este PC.`
+    const { link, room } = castState ?? {};
+    $('#castInfo').textContent = !castState ? info : room
+      ? `Sala abierta para ${room.max} ${room.max === 1 ? 'persona' : 'personas'}${room.password ? ', con contraseña' : ''}. Comparte este enlace: ${link}`
+      : link ? `Abre ${link} en el navegador del otro aparato. Tiene que estar en la misma red que este PC.`
       : `Transmitiendo en ${castState.name}. El sonido sale allá y la imagen llega con un par de segundos de retraso.`;
-    $('#castList').replaceChildren();
+    // lo que el anfitrión tiene que saber de esa forma de compartir (abrir el puerto a mano, IP a la vista…)
+    $('#castList').replaceChildren(...(room?.notes ?? []).map((note) => Object.assign(document.createElement('small'), { textContent: note })));
     castForm.stop.hidden = !castState;
-    castForm.link.hidden = Boolean(castState);
+    castForm.stop.textContent = room ? '⏹ Cerrar la sala' : '⏹ Dejar de transmitir';
+    castForm.copy.hidden = !room;
+    castForm.link.hidden = castForm.room.hidden = Boolean(castState);
   }
   async function openCast() {
     renderCast('Buscando aparatos en tu red…');
-    openModal(castBox, castState ? castForm.stop : castForm.link);
+    openModal(castBox, castFocus());
     if (castState) return;
     const devices = await window.tv.castDevices();
     if (castState || !castBox.classList.contains('open')) return;
@@ -556,13 +601,77 @@
   castForm.stop.addEventListener('click', () => { closeModal(); window.tv.castStop(); });
   castForm.link.addEventListener('click', () => busy('🔗 Preparando el enlace…', window.tv.castLink));
   castForm.wireless.addEventListener('click', () => { closeModal(); window.tv.castWireless(); });
+  castForm.copy.addEventListener('click', async () => { await window.tv.copy(castState.link); toast('📋 Enlace copiado: pégalo donde quieras invitar'); });
   window.tv.onCastState((state) => {
+    const roomBefore = Boolean(castState?.room), room = Boolean(state?.room);
     castState = state;
     $('.castOn').hidden = !state;
     $('#castBtn').classList.toggle('on', Boolean(state));
     $('#castBtn').textContent = state ? '📡 Transmitiendo' : '📡 Transmitir';
-    if (castBox.classList.contains('open')) { renderCast('Se detuvo la transmisión.'); (state ? castForm.stop : castForm.link).focus(); }
+    $('.chatOn').hidden = $('#chatBtn').hidden = !room;
+    if (!room) toggleChat(false);
+    if (castBox.classList.contains('open')) { renderCast('Se detuvo la transmisión.'); castFocus().focus(); }
+    if (!room || roomBefore) return;
+    // recién abierta: el chat a la vista y el enlace listo para copiar
+    chatList.replaceChildren();
+    addChat({ sistema: true, texto: 'Sala abierta. Copia el enlace en 📡 e invita a quien quieras: los que entren aparecen aquí.' });
+    showPeople([], state.room.max);
+    toggleChat(true);
+    openCast();
   });
+
+  // Sala: cómo entran, cuántos pueden entrar y, si se quiere, una contraseña
+  const roomForm = $('#room form');
+  roomForm.max.replaceChildren(...Array.from({ length: 10 }, (_, i) => new Option(String(i + 1), String(i + 1), false, i === 3)));
+  const WAY_NOTES = {
+    ip: 'Desde cualquier lugar, con tu propio internet. Windows te pide permiso de administrador para abrir un puerto y, si tu router no lo abre solo, la TV te dice cómo hacerlo. Cada persona usa hasta 4 Mb/s de tu subida.',
+    url: 'Desde cualquier lugar, aunque no puedas tocar el router. Pasa por Cloudflare, gratis y sin cuenta; la primera vez se bajan 53 MB. Cada persona usa hasta 4 Mb/s de tu subida.',
+    lan: 'Solo para quienes estén conectados a tu misma red. Windows te pide permiso la primera vez.',
+  };
+  const showWayNote = () => { $('#wayNote').textContent = WAY_NOTES[roomForm.way.value]; };
+  roomForm.way.addEventListener('change', showWayNote);
+  showWayNote();
+  castForm.room.addEventListener('click', () => { closeModal(); openModal($('#room'), roomForm.way); });
+  roomForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    closeModal();
+    const options = { way: roomForm.way.value, max: Number(roomForm.max.value), password: roomForm.password.value };
+    roomForm.password.value = '';
+    await busy('👥 Abriendo la sala… tarda unos segundos', () => window.tv.roomOpen(options));
+  });
+
+  // Chat de la sala: lo mismo que ven los que miran; el anfitrión escribe desde aquí
+  const chat = $('#chat'), chatList = $('#chatList'), chatForm = $('#chat form');
+  function toggleChat(show = chat.hidden) {
+    chat.hidden = !show;
+    if (show) chatForm.text.focus();
+  }
+  function addChat({ de, texto, anfitrion, sistema }) {
+    const atBottom = chatList.scrollHeight - chatList.scrollTop - chatList.clientHeight < 40;
+    const li = document.createElement('li');
+    if (sistema) { li.className = 'sys'; li.textContent = texto; } else {
+      const who = Object.assign(document.createElement('b'), { textContent: anfitrion ? 'Tú' : de, className: anfitrion ? 'host' : '' });
+      li.append(who, ' ', texto);
+    }
+    chatList.append(li);
+    if (atBottom) chatList.scrollTop = chatList.scrollHeight;
+  }
+  const showPeople = (people, max) => { $('#chatPeople').textContent = `${people.length} de ${max}${people.length ? `: ${people.join(', ')}` : ''}`; };
+  window.tv.onRoomEvent((event) => {
+    if (event.tipo === 'gente') showPeople(event.gente, event.max);
+    if (event.tipo !== 'mensaje') return;
+    addChat(event);
+    if (chat.hidden && !event.anfitrion) toast(event.sistema ? `👥 ${event.texto}` : `💬 ${event.de}: ${event.texto}`, 6000);
+  });
+  chatForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = chatForm.text.value.trim();
+    if (!text) return;
+    window.tv.roomSay(text);
+    chatForm.text.value = '';
+  });
+  chat.querySelector('[name=close]').addEventListener('click', () => toggleChat(false));
+  chat.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); toggleChat(false); } });
 
   // Primera vez en este PC: descargar Android desde Google
   const setupForm = $('#setup form');
@@ -604,6 +713,7 @@
   // control remoto: flechas, Enter, Esc
   const dirs = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
   document.addEventListener('keydown', (e) => {
+    if (chat.contains(e.target)) return; // en el chat las flechas mueven el cursor del texto
     const modal = $('.modal.open');
     if (e.key === 'Escape' && modal) return closeModal();
     const dir = dirs[e.key]; if (!dir) return;
