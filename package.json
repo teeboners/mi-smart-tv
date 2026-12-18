@@ -1,17 +1,47 @@
 {
   "name": "simulador-gtv",
-  "version": "1.0.0",
-  "description": "",
+  "version": "1.2.0",
+  "description": "Una Smart TV en tu PC: Android TV en una ventana, con Play Store y transmisión a otros aparatos",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "diagnostico": "node scripts/diagnose-apps.js"
+    "diagnostico": "node scripts/diagnose-apps.js",
+    "instalador": "electron-builder --win"
   },
-  "author": "",
-  "license": "ISC",
+  "author": "teeboners",
+  "license": "UNLICENSED",
+  "private": true,
   "type": "commonjs",
   "devDependencies": {
-    "electron": "^44.9.2"
+    "electron": "^44.9.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.teeboners.mismarttv",
+    "productName": "Mi Smart TV",
+    "artifactName": "Mi-Smart-TV-Instalador-${version}.${ext}",
+    "files": [
+      "*.js",
+      "!*.test.js",
+      "index.html",
+      "android/scrcpy-server*",
+      "android/sin-teclado.apk"
+    ],
+    "asarUnpack": [
+      "android/**"
+    ],
+    "electronLanguages": [
+      "es",
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "include": "build/instalador.nsh",
+      "license": "build/licencia.txt"
+    },
+    "publish": null
   }
 }

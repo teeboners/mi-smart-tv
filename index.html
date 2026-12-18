@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
-<title>Simulador GTV</title>
+<title>Mi Smart TV</title>
 <style>
   :root { --accent: #7c5cff; --bg: #0b0d12; --fg: #f2f3f7; --muted: #9aa0b4; --tile: #1a1e29; }
   * { box-sizing: border-box; }
@@ -17,28 +17,34 @@
   .pill { width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--tile); color: var(--fg); font-size: 24px;
           cursor: pointer; outline: none; transition: transform .15s, box-shadow .15s, background .15s; }
   .pill:hover { background: #262b3a; }
-  .pill.power:focus, .pill.power:hover { background: #e5484d; }
+  .pill.power:focus, .pill.power:hover { background: #e5484d; } .pill.on { background: var(--accent); }
   main { padding: 0 64px 40px; height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: none; }
   h2 { font-size: 18px; color: var(--muted); font-weight: 500; margin: 28px 0 14px; }
   .row { display: flex; gap: 20px; flex-wrap: wrap; }
+  #appsNote { margin: 0 0 14px; color: var(--muted); font-size: 14px; white-space: pre-wrap; line-height: 1.5; } #appsNote:empty { display: none; }
   .tile { width: 220px; height: 124px; border-radius: 14px; background: var(--tile); border: 0; color: var(--fg);
           font: inherit; font-size: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
           cursor: pointer; transition: transform .15s, box-shadow .15s; outline: none; }
   .tile .ico { font-size: 38px; }
-  .tile img, .tile .letter { width: 56px; height: 56px; border-radius: 14px; object-fit: contain; }
-  .tile .letter { display: grid; place-items: center; font-size: 28px; font-weight: 700; color: #fff; }
+  .tile img { width: 56px; height: 56px; border-radius: 14px; object-fit: contain; }
+  .tile svg { width: 44px; height: 44px; margin: 6px 0; }
   .tile small { color: var(--muted); font-size: 12px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .focusable:focus { transform: scale(1.08); box-shadow: 0 0 0 4px var(--accent), 0 12px 40px #0009; }
-  #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: #000d; padding: 14px 28px;
+  .focusable:focus { outline: none; transform: scale(1.08); box-shadow: 0 0 0 4px var(--accent), 0 12px 40px #0009; }
+  #toast { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); background: #000d; padding: 14px 28px; z-index: 20;
            border-radius: 30px; border-left: 4px solid var(--accent); opacity: 0; transition: opacity .3s; pointer-events: none; }
   #toast.show { opacity: 1; }
-  .modal { position: fixed; inset: 0; background: #000b; display: none; align-items: center; justify-content: center; }
+  .modal { position: fixed; inset: 0; z-index: 10; background: #000b; display: none; align-items: center; justify-content: center; }
   .modal.open { display: flex; }
   .modal form { background: var(--tile); padding: 36px; border-radius: 18px; display: grid; gap: 14px; width: 440px; }
   .modal label { color: var(--muted); font-size: 14px; display: grid; gap: 6px; }
-  .modal input, .modal button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #333a4d; background: #0f121a; color: var(--fg); }
+  .modal input, .modal select, .modal button { font: inherit; padding: 10px; border-radius: 8px; border: 1px solid #333a4d; background: #0f121a; color: var(--fg); }
   .modal input[type=color] { height: 46px; padding: 4px; }
+  .modal p, .modal small { margin: 0; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; } .modal p { color: var(--fg); }
+  .modal .check { display: flex; align-items: center; gap: 10px; } .modal .check input { width: 20px; height: 20px; }
+  .modal a { color: var(--fg); } .list { display: grid; gap: 10px; } [hidden] { display: none !important; }
   .modal button { background: var(--accent); border: 0; cursor: pointer; }
+  .modal button.danger { background: #5a1d24; } .modal button.second { background: #2a2f3d; }
+  h2 small { font-size: 13px; }
   .modal form.wide { width: min(780px, 92vw); max-height: 82vh; overflow-y: auto; }
   .modal h3 { margin: 0; font-size: 22px; }
   .dl-row { display: grid; grid-template-columns: 1fr auto; gap: 8px 14px; align-items: center; padding: 14px; background: #0f121a; border-radius: 12px; }
@@ -51,7 +57,22 @@
   .bar { grid-column: 1; height: 6px; background: #262b3a; border-radius: 3px; overflow: hidden; }
   .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   .bar.busy i { width: 35% !important; animation: slide 1.2s infinite ease-in-out; }
+  #setup button:disabled { display: none; } /* ya está trabajando: no hay nada que apretar */
   @keyframes slide { from { margin-left: -35%; } to { margin-left: 100%; } }
+  /* Android dentro de la TV, a pantalla completa */
+  #android { position: fixed; inset: 0; z-index: 5; background: #000; user-select: none; }
+  /* la barra flota sobre la imagen y se esconde sola; vuelve al tocar el borde de arriba (.reveal) */
+  .abar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+          background: var(--bg); transform: translateY(-100%); transition: transform .2s; }
+  .abar.show { transform: none; box-shadow: 0 4px 20px #000a; }
+  #android .reveal { position: absolute; top: 0; left: 0; right: 0; height: 8px; z-index: 1; }
+  .abar button { height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--tile); color: var(--fg);
+                 font: inherit; font-size: 15px; cursor: pointer; }
+  .abar button:hover { background: #262b3a; } .abar button:active { background: var(--accent); }
+  .abar .dpad { display: flex; gap: 4px; } .abar .dpad button { padding: 0 12px; }
+  .abar b { flex: 1; text-align: center; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .abar .on { background: var(--accent); } .abar .danger { background: #5a1d24; } .abar .danger:hover { background: #7a2630; }
+  #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
 </style>
 </head>
 <body>
@@ -59,28 +80,57 @@
   <div id="title"></div>
   <div class="top-right">
     <div id="clock"></div>
+    <button class="pill focusable on castOn" data-action="cast" title="Transmitiendo: detener o cambiar" hidden>📡</button>
     <button class="pill focusable" data-action="fullscreen" title="Pantalla completa (F11)">⛶</button>
     <button class="pill focusable power" data-action="quit" title="Apagar">⏻</button>
   </div>
 </header>
 <main>
-  <h2>Destacado</h2>
+  <h2>Apps oficiales <small>· se instalan desde Play Store con tu cuenta de Google</small></h2>
+  <div class="row" id="official">
+    <button class="tile focusable" data-pkg="com.android.vending" data-label="Play Store" data-store><svg viewBox="0 0 24 24"><path fill="#fbbc04" d="M22.018 13.298l-3.919 2.218-3.515-3.493 3.543-3.521 3.891 2.202a1.49 1.49 0 0 1 0 2.594z"/><path fill="#4285f4" d="M1.337.924a1.486 1.486 0 0 0-.112.568v21.017c0 .217.045.419.124.6l11.155-11.087L1.337.924z"/><path fill="#34a853" d="M13.544 10.989l3.258-3.238L3.45.195a1.466 1.466 0 0 0-.946-.179l11.04 10.973z"/><path fill="#ea4335" d="M13.544 13.056l-11 10.933c.298.036.612-.016.906-.183l13.324-7.54-3.23-3.21z"/></svg>Play Store<small>Instala más apps</small></button>
+    <button class="tile focusable" data-pkg="com.google.android.youtube.tv" data-label="YouTube" data-store><svg viewBox="0 0 24 24" fill="#ff0000"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>YouTube<small class="missing">Instalar desde Play Store</small></button>
+    <button class="tile focusable" data-pkg="com.google.android.youtube.tvmusic" data-label="YouTube Music" data-store><svg viewBox="0 0 24 24" fill="#ff0000"><path d="M12 0C5.376 0 0 5.376 0 12s5.376 12 12 12 12-5.376 12-12S18.624 0 12 0zm0 19.104c-3.924 0-7.104-3.18-7.104-7.104S8.076 4.896 12 4.896s7.104 3.18 7.104 7.104-3.18 7.104-7.104 7.104zm0-13.332c-3.432 0-6.228 2.796-6.228 6.228S8.568 18.228 12 18.228s6.228-2.796 6.228-6.228S15.432 5.772 12 5.772zM9.684 15.54V8.46L15.816 12l-6.132 3.54z"/></svg>YouTube Music<small class="missing">Instalar desde Play Store</small></button>
+    <button class="tile focusable" data-pkg="com.spotify.tv.android" data-label="Spotify" data-store><svg viewBox="0 0 24 24" fill="#1ed760"><path d="M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"/></svg>Spotify<small class="missing">Instalar desde Play Store</small></button>
+    <button class="tile focusable" data-pkg="tv.twitch.android.app" data-label="Twitch" data-store><svg viewBox="0 0 24 24" fill="#9146ff"><path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/></svg>Twitch<small class="missing">Instalar desde Play Store</small></button>
+    <button class="tile focusable" data-pkg="com.kick.mobile" data-label="Kick" data-store><svg viewBox="0 0 24 24" fill="#53fc18"><path d="M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"/></svg>Kick<small class="missing">Instalar desde Play Store</small></button>
+  </div>
+  <h2>Mis apps <small>· clic derecho (o tecla Menú) en una app para más opciones</small></h2>
+  <p id="appsNote"></p>
+  <div class="row" id="apps"></div>
+  <h2>Descargar y navegar</h2>
   <div class="row">
     <button class="tile focusable" data-action="dl"><span class="ico">⬇️</span>Downloader<small>Código o link → se instala solo</small></button>
     <button class="tile focusable" data-action="downloads"><span class="ico">📂</span>Mis descargas<small>Progreso y archivos</small></button>
-    <button class="tile focusable" data-web="https://www.youtube.com/tv" data-tv><span class="ico">📺</span>YouTube</button>
     <button class="tile focusable" data-web="https://www.google.com"><span class="ico">🌐</span>Navegador<small>Lo que bajes se instala solo</small></button>
-    <button class="tile focusable" data-web="https://www.twitch.tv"><span class="ico">🎮</span>Twitch</button>
+    <button class="tile focusable" data-action="apk"><span class="ico">📦</span>Instalar desde la PC<small>.apk .apkm .xapk .apks</small></button>
   </div>
-  <h2>Mis apps</h2>
-  <div class="row" id="apps"></div>
   <h2>Sistema</h2>
   <div class="row">
-    <button class="tile focusable" data-action="apk"><span class="ico">📦</span>Instalar desde la PC<small>.apk .apkm .xapk .apks</small></button>
+    <button class="tile focusable" data-action="hardware"><span class="ico">⚡</span>Rendimiento<small>RAM, núcleos, tarjeta gráfica</small></button>
     <button class="tile focusable" data-action="refresh"><span class="ico">🔄</span>Actualizar apps</button>
+    <button class="tile focusable" data-action="restart"><span class="ico">🔁</span>Reiniciar Android<small>Si algo quedó trabado</small></button>
     <button class="tile focusable" data-action="settings"><span class="ico">⚙️</span>Personalizar</button>
   </div>
 </main>
+
+<section id="android" hidden>
+  <nav class="abar">
+    <button data-k="back" title="También con Esc o clic derecho">← Atrás</button>
+    <span class="dpad">
+      <button data-k="left" title="Izquierda">◀</button><button data-k="up" title="Arriba">▲</button>
+      <button data-k="down" title="Abajo">▼</button><button data-k="right" title="Derecha">▶</button>
+      <button data-k="ok" title="Aceptar">OK</button>
+    </span>
+    <b id="appName">Android</b>
+    <button data-k="cast" id="castBtn" title="Ver esta app en otra tele, un Chromecast o un navegador">📡 Transmitir</button>
+    <button data-k="fullscreen" id="fsBtn" title="También con F11">⛶ Pantalla completa</button>
+    <button data-k="tv" title="La app sigue abierta">⌂ Volver a la TV</button>
+    <button data-k="kill" class="danger">✕ Cerrar app</button>
+  </nav>
+  <div class="reveal"></div>
+  <canvas id="screen"></canvas>
+</section>
 
 <div id="dl" class="modal">
   <form>
@@ -105,7 +155,46 @@
     <button class="focusable" type="submit">Guardar</button>
   </form>
 </div>
+<div id="hw" class="modal">
+  <form>
+    <h3>⚡ Rendimiento</h3>
+    <small id="hwPc"></small>
+    <label>Memoria (RAM) para Android <select class="focusable" name="ram"></select></label>
+    <label>Núcleos del procesador <select class="focusable" name="cores"></select></label>
+    <label>Gráficos <select class="focusable" name="gpu"></select></label>
+    <label>Resolución <select class="focusable" name="height"></select></label>
+    <button class="focusable" type="submit">Guardar y reiniciar Android</button>
+    <small>Se cierran las apps abiertas. No se borra nada.</small>
+  </form>
+</div>
+<div id="cast" class="modal">
+  <form>
+    <h3>📡 Transmitir en otro aparato</h3>
+    <p id="castInfo"></p>
+    <div id="castList" class="list"></div>
+    <button class="focusable danger" type="button" name="stop">⏹ Dejar de transmitir</button>
+    <button class="focusable second" type="button" name="link">🔗 Verlo en un navegador (celular, PC, otra tele)</button>
+    <button class="focusable second" type="button" name="wireless">🖥 Pantalla inalámbrica de Windows (Miracast)</button>
+  </form>
+</div>
+<div id="setup" class="modal">
+  <form class="wide">
+    <h3>Preparar tu TV</h3>
+    <p>Mi Smart TV funciona con Android TV, que es de Google. La primera vez se descarga de sus servidores (<b id="setupSize"></b>) y ocupa unos 10 GB. Se hace una sola vez y puedes seguir después si se corta.</p>
+    <label class="check"><input class="focusable" type="checkbox" name="accept" required> <span>Leí y acepto la <a href="#" data-web="https://developer.android.com/studio/terms">licencia del SDK de Android</a></span></label>
+    <div class="bar" hidden><i></i></div>
+    <small id="setupState"></small>
+    <button class="focusable" type="submit">⬇️ Descargar y preparar</button>
+  </form>
+</div>
 <div id="toast"></div>
+<div id="appMenu" class="modal">
+  <form>
+    <h3 id="amTitle"></h3>
+    <small id="amInfo" style="color:var(--muted); overflow-wrap:anywhere; line-height:1.5"></small>
+    <div id="amButtons" style="display:grid; gap:10px"></div>
+  </form>
+</div>
 <div id="launchError" class="modal">
   <form class="wide">
     <h3>No se pudo abrir la app</h3>
@@ -136,28 +225,50 @@
     $('#toast').textContent = msg; $('#toast').classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('show'), ms);
   }
+  const errText = (e) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
   async function busy(msg, fn) {
     toast(msg, 600000);
     try { const r = await fn(); $('#toast').classList.remove('show'); return r; }
-    catch (e) { toast('⚠️ ' + e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 8000); }
+    catch (e) { toast('⚠️ ' + errText(e), 8000); }
   }
 
   const tick = () => $('#clock').textContent = new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
   tick(); setInterval(tick, 10000);
 
-  async function refreshApps() {
-    const list = await window.tv.apps();
-    $('#apps').replaceChildren(...list.map(({ pkg, label, img }) => {
+  const note = (text) => { $('#appsNote').textContent = text; };
+  const installed = new Set();
+  let shownApps = '';
+  function showApps(list) {
+    if (JSON.stringify(list) === shownApps) return;
+    shownApps = JSON.stringify(list);
+    installed.clear();
+    for (const { pkg } of list) installed.add(pkg);
+    for (const tile of document.querySelectorAll('#official .missing')) tile.hidden = installed.has(tile.parentElement.dataset.pkg);
+    const focused = document.activeElement?.closest('#apps [data-pkg]')?.dataset.pkg;
+    $('#apps').replaceChildren(...list.map(({ pkg, label, version, img }) => {
       const b = document.createElement('button');
-      b.className = 'tile focusable'; b.dataset.pkg = pkg; b.dataset.label = label;
-      // sin ícono utilizable: inicial con un color fijo por app
-      const ico = img ? Object.assign(document.createElement('img'), { src: img, alt: '' })
-        : Object.assign(document.createElement('span'), { className: 'letter', textContent: label[0].toUpperCase() });
-      if (!img) ico.style.background = `hsl(${[...pkg].reduce((h, c) => h + c.charCodeAt(0), 0) % 360} 55% 45%)`;
-      b.append(ico, label);
+      b.className = 'tile focusable';
+      Object.assign(b.dataset, { pkg, label, version });
+      b.append(Object.assign(document.createElement('img'), { src: img, alt: '' }), label);
       return b;
     }));
-    if (!list.length) $('#apps').innerHTML = '<small style="color:var(--muted)">Usa Downloader para instalar apps: aparecerán aquí.</small>';
+    if (focused) $(`#apps [data-pkg="${focused}"]`)?.focus();
+  }
+  async function refreshApps() {
+    const list = await window.tv.apps();
+    // null: Android no está encendido, así que no se sabe qué apps hay (no es que se hayan borrado)
+    if (!list) return note('Android no está encendido. Prueba con «Reiniciar Android», más abajo.');
+    showApps(list);
+    note(list.length ? '' : 'Todavía no instalas apps: usa Play Store o Downloader y aparecerán aquí.');
+  }
+
+  // Enciende Android (o lo reinicia). Mientras tanto se ve la última lista de apps; la primera vez ofrece descargarlo.
+  async function boot(start = window.tv.startAndroid, wait = 'unos 15 segundos') {
+    const missing = await window.tv.setupMissing();
+    if (missing) return openSetup(missing);
+    note(`Encendiendo Android… tarda ${wait}. Si eliges una app, se abre apenas termine.`);
+    try { await start(); } catch (e) { return note('⚠️ ' + errText(e)); }
+    await refreshApps();
   }
 
   const actions = {
@@ -167,13 +278,17 @@
     fullscreen: () => window.tv.toggleFullscreen(),
     quit: () => { toast('Apagando…'); window.tv.quit(); },
     refresh: () => busy('Buscando apps…', refreshApps),
+    restart: () => boot(window.tv.restartAndroid),
+    hardware: openHardware,
+    cast: openCast,
     settings: () => { form.name.value = prefs.name; form.accent.value = prefs.accent; openModal(settings, form.name); },
   };
 
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('.tile, .pill'); if (!t) return;
+    const t = e.target.closest('.tile, .pill, a'); if (!t) return;
+    if (t.matches('a')) e.preventDefault();
     if (t.dataset.action) actions[t.dataset.action]();
-    else if (t.dataset.web) window.tv.openWeb(t.dataset.web, 'tv' in t.dataset);
+    else if (t.dataset.web) window.tv.openWeb(t.dataset.web);
     else if (t.dataset.pkg) openApp(t);
   });
 
@@ -181,17 +296,145 @@
   async function openApp(tile) {
     if (openingApp) return;
     openingApp = true;
+    androidTile = tile;
+    $('#appName').textContent = tile.dataset.label;
     toast('Abriendo ' + tile.dataset.label + '…', 600000);
     try {
-      await window.tv.launch(tile.dataset.pkg);
-      toast('🎮 Flechas + Enter · Clic derecho o Esc = Atrás · cierra la ventana para volver', 7000);
+      await window.tv.launch(tile.dataset.pkg, 'store' in tile.dataset);
     } catch (error) {
       $('#toast').classList.remove('show');
-      $('#launchErrorText').textContent = error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      $('#launchErrorText').textContent = errText(error);
       openModal($('#launchError'), $('#launchError button'));
     } finally { openingApp = false; }
   }
   $('#launchError form').addEventListener('submit', (e) => { e.preventDefault(); closeModal(); });
+
+  // menú de cada app con clic derecho (o la tecla Menú), como en una Smart TV; borrar datos y desinstalar piden confirmación
+  const amBox = $('#appMenu');
+  amBox.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
+  const APP_MENU = [
+    { action: 'open', text: '▶ Abrir' },
+    { action: 'cast', text: '📡 Transmitir en otro aparato' },
+    { action: 'stop', text: '⏹ Forzar cierre', done: 'Se cerró' },
+    { action: 'clearData', text: '🗑 Borrar datos', done: 'Se borraron los datos de', danger: true,
+      ask: 'Borrar los datos de', warn: 'Se pierden su configuración y las sesiones iniciadas.', yes: 'Sí, borrar datos' },
+    { action: 'uninstall', text: '✖ Desinstalar', done: 'Se desinstaló', danger: true,
+      ask: 'Desinstalar', warn: 'Para volver a usarla habrá que instalarla de nuevo.', yes: 'Sí, desinstalar' },
+  ];
+  function menuButtons(buttons) {
+    $('#amButtons').replaceChildren(...buttons.map(({ text, danger, second, run }) => Object.assign(document.createElement('button'), {
+      type: 'button', className: 'focusable' + (danger ? ' danger' : '') + (second ? ' second' : ''), textContent: text, onclick: run,
+    })));
+    return $('#amButtons button');
+  }
+  function appMenu(tile) {
+    const { pkg, label, version } = tile.dataset;
+    tile.focus(); // al cerrar el menú, el foco vuelve a la app
+    $('#amTitle').textContent = label;
+    $('#amInfo').textContent = `Versión ${version} · ${pkg}`;
+    openModal(amBox, menuButtons(APP_MENU.map((item) => ({ ...item, run: () => (item.ask ? confirmAction(tile, item) : appAction(tile, item)) }))));
+  }
+  function confirmAction(tile, item) {
+    $('#amTitle').textContent = `¿${item.ask} «${tile.dataset.label}»?`;
+    $('#amInfo').textContent = item.warn;
+    menuButtons([{ text: item.yes, danger: true, run: () => appAction(tile, item) }, { text: 'Cancelar', second: true, run: closeModal }]).focus();
+  }
+  async function appAction(tile, { action, done }) {
+    closeModal();
+    castWhenShown = action === 'cast';
+    if (action === 'open' || action === 'cast') return openApp(tile);
+    const label = tile.dataset.label;
+    if (await busy('Un momento…', async () => { await window.tv.appAction(tile.dataset.pkg, action); return true; })) toast(`✅ ${done} ${label}`);
+  }
+  document.addEventListener('contextmenu', (e) => {
+    const tile = e.target.closest('#apps [data-pkg]');
+    if (!tile) return;
+    e.preventDefault();
+    appMenu(tile);
+  });
+
+  // Android dentro de la TV: la imagen la dibuja el preload (pantalla.js); aquí se manejan el mouse, el teclado y la barra
+  const android = $('#android'), canvas = $('#screen');
+  let androidOn = false, androidTile = null, castWhenShown = false;
+  const HINT = 'El mouse toca y desliza · Esc o clic derecho = Atrás · lleva el mouse arriba para ver la barra';
+  const STORE_HINT = 'La primera vez, entra con tu cuenta de Google · lo que instales aparece en «Mis apps»';
+  window.tv.onAndroidShow(() => {
+    androidOn = true;
+    android.hidden = false;
+    document.activeElement?.blur();
+    showBar(3000);
+    const { pkg, store } = androidTile?.dataset ?? {};
+    if (openingApp) toast(store !== undefined && !installed.has(pkg) ? STORE_HINT : HINT, 7000);
+    if (castWhenShown) openCast();
+    castWhenShown = false;
+  });
+  window.tv.onAndroidHide(() => {
+    if (!androidOn) return;
+    hideBar();
+    androidOn = false;
+    android.hidden = true;
+    $('#appName').textContent = 'Android';
+    (androidTile?.isConnected ? androidTile : document.querySelector('.focusable')).focus();
+    refreshApps(); // pudo instalarse algo desde Play Store
+  });
+
+  // posición del puntero como fracción de la imagen: descuenta las franjas negras de object-fit: contain
+  function frac(e) {
+    const r = canvas.getBoundingClientRect(), s = Math.min(r.width / canvas.width, r.height / canvas.height);
+    return {
+      x: (e.clientX - r.left - (r.width - canvas.width * s) / 2) / (canvas.width * s),
+      y: (e.clientY - r.top - (r.height - canvas.height * s) / 2) / (canvas.height * s),
+    };
+  }
+  const touch = (action, e) => window.tv.androidInput({ t: 'touch', action, ...frac(e) });
+  canvas.addEventListener('pointerdown', (e) => { if (e.button === 0) { canvas.setPointerCapture(e.pointerId); touch('down', e); } });
+  canvas.addEventListener('pointermove', (e) => { if (e.buttons & 1) touch('move', e); });
+  canvas.addEventListener('pointerup', (e) => { if (e.button === 0) touch('up', e); });
+  canvas.addEventListener('pointercancel', (e) => touch('up', e));
+  canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); window.tv.androidAction('back'); });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    window.tv.androidInput({ t: 'scroll', ...frac(e), h: e.deltaX / 100, v: -e.deltaY / 100 });
+  }, { passive: false });
+
+  // teclado del PC: Esc = Atrás; las teclas especiales van como teclas de Android y lo demás como texto (AltGr incluido: @, #…)
+  const AKEYS = { Escape: 4, Enter: 66, Backspace: 67, Delete: 112, Tab: 61, ArrowUp: 19, ArrowDown: 20,
+    ArrowLeft: 21, ArrowRight: 22, Home: 122, End: 123, PageUp: 92, PageDown: 93 };
+  function androidKey(e) {
+    if (!androidOn || $('.modal.open') || e.key === 'F11') return;
+    e.preventDefault();
+    e.stopImmediatePropagation(); // la navegación de la TV no ve estas teclas
+    const code = AKEYS[e.key];
+    if (code) return window.tv.androidInput({ t: 'key', code, up: e.type === 'keyup', repeat: e.repeat });
+    if (e.type !== 'keydown') return;
+    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'v') return window.tv.androidPaste();
+    const altGr = e.getModifierState('AltGraph');
+    if (e.key.length === 1 && (altGr || !(e.ctrlKey || e.altKey || e.metaKey))) window.tv.androidInput({ t: 'text', text: e.key });
+  }
+  document.addEventListener('keydown', androidKey, true);
+  document.addEventListener('keyup', androidKey, true);
+
+  // los botones de la barra no se quedan con el teclado: así Enter y las flechas siguen yendo a la app
+  const abar = $('.abar');
+  abar.addEventListener('mousedown', (e) => e.preventDefault());
+  abar.addEventListener('click', (e) => {
+    const k = e.target.closest('button')?.dataset.k;
+    if (k === 'fullscreen') window.tv.toggleFullscreen();
+    else if (k === 'cast') openCast();
+    else if (k) window.tv.androidAction(k);
+  });
+  window.tv.onFullscreen((on) => { $('#fsBtn').textContent = on ? '⛶ Salir de pantalla completa' : '⛶ Pantalla completa'; });
+
+  // mientras ves algo la barra se esconde sola; vuelve al llevar el mouse al borde de arriba y se va al salir de ella
+  let barTimer;
+  function hideBar() { clearTimeout(barTimer); abar.classList.remove('show'); }
+  function hideBarLater(ms) {
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => { if (!abar.matches(':hover')) abar.classList.remove('show'); }, ms);
+  }
+  function showBar(ms = 2500) { abar.classList.add('show'); hideBarLater(ms); }
+  $('#android .reveal').addEventListener('pointerenter', () => showBar());
+  abar.addEventListener('pointerleave', () => hideBarLater(800));
 
   form.wallpaper.addEventListener('change', () => {
     const f = form.wallpaper.files[0]; if (!f) return;
@@ -258,9 +501,101 @@
     if (list.length) dlList.querySelector('small')?.remove();
   }
   window.tv.onDownloads(renderDownloads);
-  window.tv.onDownloadsOpen(() => { if (!dlPanel.classList.contains('open')) { closeModal(); actions.downloads(); } });
+  window.tv.onDownloadsOpen(() => { if (!androidOn && !dlPanel.classList.contains('open')) { closeModal(); actions.downloads(); } });
   dlPanel.querySelector('form').addEventListener('submit', (e) => e.preventDefault());
   dlPanel.querySelector('[name=folder]').addEventListener('click', () => window.tv.openDownloadsFolder());
+
+  // Rendimiento: lo que Android puede usar del PC
+  const hwForm = $('#hw form');
+  async function openHardware() {
+    const { pc, options, recommended, current } = await window.tv.hardware();
+    $('#hwPc').textContent = `Este PC: ${pc.ram / 1024} GB de RAM · ${pc.threads} hilos${pc.gpu ? ` · ${pc.gpu}` : ''}`;
+    const text = {
+      ram: (v) => `${v / 1024} GB`, cores: (v) => `${v} núcleos`, height: (v) => (v === 720 ? '720p, más liviana' : '1080p'),
+      gpu: (v) => (v === 'host' ? 'Acelerados por la tarjeta gráfica' : 'Sin tarjeta gráfica (solo si la imagen sale mal)'),
+    };
+    for (const [key, values] of Object.entries(options)) {
+      hwForm[key].replaceChildren(...values.map((v) => new Option(text[key](v) + (v === recommended[key] ? ' (recomendado)' : ''), JSON.stringify(v), false, v === current[key])));
+    }
+    openModal($('#hw'), hwForm.ram);
+  }
+  hwForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const values = Object.fromEntries(['ram', 'cores', 'gpu', 'height'].map((key) => [key, JSON.parse(hwForm[key].value)]));
+    closeModal();
+    boot(() => window.tv.setHardware(values));
+  });
+
+  // Transmitir: lo que se ve y se oye en Android, en otro aparato de la red
+  const castBox = $('#cast'), castForm = $('#cast form');
+  let castState = null; // { name, link } mientras se transmite
+  function renderCast(info) {
+    const link = castState?.link;
+    $('#castInfo').textContent = !castState ? info : link
+      ? `Abre ${link} en el navegador del otro aparato. Tiene que estar en la misma red que este PC.`
+      : `Transmitiendo en ${castState.name}. El sonido sale allá y la imagen llega con un par de segundos de retraso.`;
+    $('#castList').replaceChildren();
+    castForm.stop.hidden = !castState;
+    castForm.link.hidden = Boolean(castState);
+  }
+  async function openCast() {
+    renderCast('Buscando aparatos en tu red…');
+    openModal(castBox, castState ? castForm.stop : castForm.link);
+    if (castState) return;
+    const devices = await window.tv.castDevices();
+    if (castState || !castBox.classList.contains('open')) return;
+    renderCast(devices.length ? 'Elige dónde verlo:'
+      : 'No encontré ninguna tele ni Chromecast con Google Cast. Revisa que esté encendida y en la misma red que este PC.');
+    $('#castList').replaceChildren(...devices.map((device) => Object.assign(document.createElement('button'), {
+      type: 'button', className: 'focusable', textContent: `📺 ${device.name}`,
+      onclick() { closeModal(); busy(`📡 Conectando con ${device.name}…`, () => window.tv.castStart(device)).then(() => castState && toast(`📡 Transmitiendo en ${castState.name}`)); },
+    })));
+    $('#castList button')?.focus();
+  }
+  castForm.addEventListener('submit', (e) => e.preventDefault());
+  castForm.stop.addEventListener('click', () => { closeModal(); window.tv.castStop(); });
+  castForm.link.addEventListener('click', () => busy('🔗 Preparando el enlace…', window.tv.castLink));
+  castForm.wireless.addEventListener('click', () => { closeModal(); window.tv.castWireless(); });
+  window.tv.onCastState((state) => {
+    castState = state;
+    $('.castOn').hidden = !state;
+    $('#castBtn').classList.toggle('on', Boolean(state));
+    $('#castBtn').textContent = state ? '📡 Transmitiendo' : '📡 Transmitir';
+    if (castBox.classList.contains('open')) { renderCast('Se detuvo la transmisión.'); (state ? castForm.stop : castForm.link).focus(); }
+  });
+
+  // Primera vez en este PC: descargar Android desde Google
+  const setupForm = $('#setup form');
+  const gb = (n) => (n / 1e9).toLocaleString('es', { maximumFractionDigits: 2 }) + ' GB';
+  function openSetup({ size, accepted }) {
+    $('#setupSize').textContent = gb(size);
+    note('Falta descargar Android TV. Para hacerlo, usa «Reiniciar Android», más abajo.');
+    openModal($('#setup'), setupForm.accept);
+    if (!accepted) return;
+    // la licencia ya se aceptó, casi siempre en el instalador: empieza o sigue sola
+    setupForm.accept.checked = true;
+    setupForm.querySelector('[type=submit]').click();
+  }
+  window.tv.onSetupProgress(({ name, step, done, total }) => {
+    const bar = $('#setup .bar');
+    bar.hidden = false;
+    bar.classList.toggle('busy', step === 'descomprimiendo');
+    bar.firstElementChild.style.width = `${done / total * 100}%`;
+    $('#setupState').textContent = step === 'bajando' ? `Bajando ${name}… ${gb(done)} de ${gb(total)}` : `Descomprimiendo ${name}… puede tardar un par de minutos`;
+  });
+  setupForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submit = setupForm.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      await window.tv.setupInstall();
+      closeModal();
+      boot(undefined, 'un par de minutos la primera vez');
+    } catch (error) {
+      $('#setup .bar').hidden = true;
+      $('#setupState').textContent = '⚠️ ' + errText(error);
+    } finally { submit.disabled = false; }
+  });
 
   let opener = null;
   function openModal(box, first) { opener = document.activeElement; box.classList.add('open'); first.focus(); }
@@ -272,8 +607,8 @@
     const modal = $('.modal.open');
     if (e.key === 'Escape' && modal) return closeModal();
     const dir = dirs[e.key]; if (!dir) return;
-    if (e.target.matches('input:not([type=file]):not([type=color])') && (dir === 'left' || dir === 'right')) return;
-    const items = [...(modal ? modal.querySelectorAll('.focusable') : document.querySelectorAll('header .focusable, main .focusable'))];
+    if (e.target.matches('select, input:not([type=file]):not([type=color])') && (dir === 'left' || dir === 'right')) return;
+    const items = [...(modal ?? document).querySelectorAll(modal ? '.focusable' : 'header .focusable, main .focusable')].filter((el) => el.offsetParent);
     const rects = items.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
     const cur = Math.max(0, items.indexOf(document.activeElement));
     e.preventDefault();
@@ -285,8 +620,9 @@
   window.tv.onToast((msg) => toast(msg, 8000));
   window.tv.onAppsChanged(refreshApps);
 
-  // el motor arranca escondido en segundo plano para que las apps estén listas al entrar
-  busy('Encendiendo…', () => window.tv.startAndroid()).then(refreshApps);
+  // las apps de la última vez se ven enseguida; Android enciende escondido mientras tanto
+  window.tv.savedApps().then((list) => { if (list && !shownApps) showApps(list); });
+  boot();
 </script>
 </body>
 </html>

@@ -59,6 +59,23 @@ test('reports an app that disappears without a Java crash', async () => {
   await assert.rejects(launchApp(adb, pkg, options), /terminó antes/);
 });
 
+test('shows the app as soon as it starts, before watching for crashes', async () => {
+  const order = [];
+  const { adb } = device();
+  await launchApp((args) => { if (args[0] === 'logcat') order.push('vigila'); return adb(args); }, pkg,
+    { ...options, onStarted: async () => { order.push('muestra'); } });
+  assert.deepEqual(order, ['muestra', 'vigila', 'vigila']);
+});
+
+test('an official app that is not installed opens its Play Store page', async () => {
+  const { calls, adb } = device();
+  const missing = (args) => (args.includes('resolve-activity') ? Promise.resolve('No activity found') : adb(args));
+  const result = await launchApp((args) => { calls.push(args); return missing(args); }, 'com.spotify.tv.android', { ...options, store: true });
+  assert.equal(result.store, true);
+  assert.ok(calls.some((a) => a.includes('market://details?id=com.spotify.tv.android') && a.includes('com.android.vending')));
+  assert.ok(calls.some((a) => a.includes('pidof') && a.includes('com.android.vending')));
+});
+
 test('refuses missing launcher and invalid package without starting anything', async () => {
   assert.equal(componentFrom('No activity found', pkg), undefined);
   await assert.rejects(launchApp(async () => 'No activity found', pkg, options), /pantalla de inicio/);
