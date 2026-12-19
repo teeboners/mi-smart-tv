@@ -73,6 +73,16 @@
   .abar b { flex: 1; text-align: center; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .abar .on { background: var(--accent); } .abar .danger { background: #5a1d24; } .abar .danger:hover { background: #7a2630; }
   #screen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
+  /* mientras se transmite: una tarjeta en la esquina, para que en el PC también se pueda mirar */
+  #onair { position: fixed; top: 64px; left: 16px; width: min(350px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow-y: auto; z-index: 8;
+           display: grid; grid-template-columns: 1fr auto; gap: 10px 12px; align-items: center; padding: 14px 16px;
+           background: var(--bg); border-radius: 16px; box-shadow: 0 12px 40px #000a; font-size: 14px; line-height: 1.45; }
+  #onair > :not(b, [name=hide]) { grid-column: 1 / -1; }
+  #onair b { font-size: 16px; font-weight: 600; } #onair p { margin: 0; color: var(--muted); }
+  #onairLink { font: 600 17px/1.4 Consolas, monospace; overflow-wrap: anywhere; user-select: text; } #onairLink:empty { display: none; }
+  #onair .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  #onair button { font: inherit; padding: 8px 12px; border: 0; border-radius: 8px; background: #2a2f3d; color: var(--fg); cursor: pointer; }
+  #onair button:hover { background: #363c4d; } #onair .danger { background: #5a1d24; } #onair .danger:hover { background: #7a2630; }
   /* chat de la sala: flota a la derecha, también sobre Android; debajo de los paneles y los avisos */
   #chat { position: fixed; top: 80px; right: 16px; bottom: 16px; width: min(360px, calc(100vw - 32px)); z-index: 8;
           display: grid; grid-template-rows: auto 1fr auto; background: #0b0d12f2; border-radius: 16px; box-shadow: 0 12px 40px #000a; }
@@ -92,7 +102,7 @@
   <div id="title"></div>
   <div class="top-right">
     <div id="clock"></div>
-    <button class="pill focusable on castOn" data-action="cast" title="Transmitiendo: detener o cambiar" hidden>📡</button>
+    <button class="pill focusable on castOn" data-action="cast" title="Transmitiendo: ver el enlace o detener" hidden>📡</button>
     <button class="pill focusable chatOn" data-action="chat" title="Chat de la sala" hidden>💬</button>
     <button class="pill focusable" data-action="fullscreen" title="Pantalla completa (F11)">⛶</button>
     <button class="pill focusable power" data-action="quit" title="Apagar">⏻</button>
@@ -186,9 +196,7 @@
     <h3>📡 Transmitir en otro aparato</h3>
     <p id="castInfo"></p>
     <div id="castList" class="list"></div>
-    <button class="focusable" type="button" name="copy" hidden>📋 Copiar el enlace</button>
-    <button class="focusable danger" type="button" name="stop">⏹ Dejar de transmitir</button>
-    <button class="focusable second" type="button" name="link">🔗 Verlo en un navegador (celular, PC, otra tele)</button>
+    <button class="focusable second" type="button" name="link">🔗 Verlo en un navegador (celular, tablet, PC, otra tele)</button>
     <button class="focusable second" type="button" name="room">👥 Sala con chat: por internet o en tu red</button>
     <button class="focusable second" type="button" name="wireless">🖥 Pantalla inalámbrica de Windows (Miracast)</button>
   </form>
@@ -206,9 +214,20 @@
     <label>Personas que pueden entrar, sin contarte <select class="focusable" name="max"></select></label>
     <label>Contraseña (opcional) <input class="focusable" name="password" maxlength="64" autocomplete="off" placeholder="Sin contraseña"></label>
     <button class="focusable" type="submit">Crear la sala</button>
-    <small>Se ve en Chrome o Edge, en un PC o en Android; en iPhone solo funciona el chat.</small>
+    <small>Se ve en cualquier navegador: PC, Android, iPhone y iPad.</small>
   </form>
 </div>
+<aside id="onair" hidden aria-label="Transmisión">
+  <b>📡 Transmitiendo</b><button class="focusable" type="button" name="hide" title="Esconder: vuelve a aparecer con 📡">✕</button>
+  <p id="onairInfo"></p>
+  <div id="onairLink"></div>
+  <div class="acts">
+    <button class="focusable" type="button" name="copy">📋 Copiar</button>
+    <button class="focusable" type="button" name="both" title="Algunas apps no dejan que su sonido salga por los dos lados: ahí se oye solo en el PC"></button>
+    <button class="focusable danger" type="button" name="stop"></button>
+  </div>
+  <div id="onairNotes" class="list"></div>
+</aside>
 <aside id="chat" hidden aria-label="Chat de la sala">
   <div class="chat-head"><b>💬 Sala <small id="chatPeople"></small></b><button type="button" name="close" title="Cerrar el chat (Esc)">✕</button></div>
   <ol id="chatList" aria-live="polite"></ol>
@@ -416,6 +435,9 @@
     refreshApps(); // pudo instalarse algo desde Play Store
   });
 
+  // la abrió quien mira desde otro aparato
+  window.tv.onAndroidApp((pkg) => { $('#appName').textContent = $(`#apps [data-pkg="${pkg}"]`)?.dataset.label ?? 'Android'; });
+
   // posición del puntero como fracción de la imagen: descuenta las franjas negras de object-fit: contain
   function frac(e) {
     const r = canvas.getBoundingClientRect(), s = Math.min(r.width / canvas.width, r.height / canvas.height);
@@ -566,31 +588,39 @@
   });
 
   // Transmitir: lo que se ve y se oye en Android, en otro aparato de la red
-  const castBox = $('#cast'), castForm = $('#cast form');
-  // castState: { name, link, room } mientras se transmite; room: { max, password, way, notes } si es una sala
-  let castState = null;
-  const castFocus = () => (!castState ? castForm.link : castState.room ? castForm.copy : castForm.stop);
-  function renderCast(info) {
-    const { link, room } = castState ?? {};
-    $('#castInfo').textContent = !castState ? info : room
-      ? `Sala abierta para ${room.max} ${room.max === 1 ? 'persona' : 'personas'}${room.password ? ', con contraseña' : ''}. Comparte este enlace: ${link}`
-      : link ? `Abre ${link} en el navegador del otro aparato. Tiene que estar en la misma red que este PC.`
-      : `Transmitiendo en ${castState.name}. El sonido sale allá y la imagen llega con un par de segundos de retraso.`;
+  const castBox = $('#cast'), castForm = $('#cast form'), onair = $('#onair');
+  // castState: { name, link, room, viewers, both } mientras se transmite; room: { max, password, way, notes } si es una sala;
+  // viewers: cuántos aparatos miran; both: el sonido sale allá y también en el PC
+  let castState = null, hideTimer;
+  const onairButton = (name) => onair.querySelector(`[name=${name}]`);
+  function renderOnair() {
+    const { name, link, room, viewers, both } = castState;
+    $('#onairInfo').textContent = room
+      ? `Sala para ${room.max} ${room.max === 1 ? 'persona' : 'personas'}${room.password ? ', con contraseña' : ''}. Manda este enlace a quien quieras invitar:`
+      : !link ? `Se ve en ${name}, con un par de segundos de retraso.`
+      : viewers ? `${viewers === 1 ? 'Un aparato está mirando' : `${viewers} aparatos están mirando`}. Para sumar otro, abre ahí este enlace:`
+      : 'Abre este enlace en el navegador del otro aparato, conectado a tu misma red. Ahí se ve la TV y también se maneja:';
+    $('#onairLink').textContent = link ?? '';
+    onairButton('copy').hidden = !link;
+    onairButton('both').hidden = Boolean(room); // en la sala siempre suena también aquí
+    onairButton('both').textContent = both ? '🔇 Que suene solo allá' : '🔈 Que suene aquí también';
+    onairButton('stop').textContent = room ? '⏹ Cerrar la sala' : '⏹ Detener';
     // lo que el anfitrión tiene que saber de esa forma de compartir (abrir el puerto a mano, IP a la vista…)
-    $('#castList').replaceChildren(...(room?.notes ?? []).map((note) => Object.assign(document.createElement('small'), { textContent: note })));
-    castForm.stop.hidden = !castState;
-    castForm.stop.textContent = room ? '⏹ Cerrar la sala' : '⏹ Dejar de transmitir';
-    castForm.copy.hidden = !room;
-    castForm.link.hidden = castForm.room.hidden = Boolean(castState);
+    $('#onairNotes').replaceChildren(...(room?.notes ?? []).map((note) => Object.assign(document.createElement('p'), { textContent: note })));
+  }
+  function showOnair(show) {
+    clearTimeout(hideTimer);
+    onair.hidden = !show;
   }
   async function openCast() {
-    renderCast('Buscando aparatos en tu red…');
-    openModal(castBox, castFocus());
-    if (castState) return;
+    if (castState) return showOnair(onair.hidden);
+    $('#castInfo').textContent = 'Buscando aparatos en tu red…';
+    $('#castList').replaceChildren();
+    openModal(castBox, castForm.link);
     const devices = await window.tv.castDevices();
     if (castState || !castBox.classList.contains('open')) return;
-    renderCast(devices.length ? 'Elige dónde verlo:'
-      : 'No encontré ninguna tele ni Chromecast con Google Cast. Revisa que esté encendida y en la misma red que este PC.');
+    $('#castInfo').textContent = devices.length ? 'Elige dónde verlo:'
+      : 'No encontré ninguna tele ni Chromecast con Google Cast. Revisa que esté encendida y en la misma red que este PC.';
     $('#castList').replaceChildren(...devices.map((device) => Object.assign(document.createElement('button'), {
       type: 'button', className: 'focusable', textContent: `📺 ${device.name}`,
       onclick() { closeModal(); busy(`📡 Conectando con ${device.name}…`, () => window.tv.castStart(device)).then(() => castState && toast(`📡 Transmitiendo en ${castState.name}`)); },
@@ -598,26 +628,30 @@
     $('#castList button')?.focus();
   }
   castForm.addEventListener('submit', (e) => e.preventDefault());
-  castForm.stop.addEventListener('click', () => { closeModal(); window.tv.castStop(); });
-  castForm.link.addEventListener('click', () => busy('🔗 Preparando el enlace…', window.tv.castLink));
+  castForm.link.addEventListener('click', () => { closeModal(); busy('🔗 Preparando el enlace…', window.tv.castLink); });
   castForm.wireless.addEventListener('click', () => { closeModal(); window.tv.castWireless(); });
-  castForm.copy.addEventListener('click', async () => { await window.tv.copy(castState.link); toast('📋 Enlace copiado: pégalo donde quieras invitar'); });
+  onairButton('hide').addEventListener('click', () => showOnair(false));
+  onairButton('copy').addEventListener('click', async () => { await window.tv.copy(castState.link); toast('📋 Enlace copiado'); });
+  onairButton('both').addEventListener('click', () => window.tv.castBoth());
+  onairButton('stop').addEventListener('click', () => window.tv.castStop());
   window.tv.onCastState((state) => {
-    const roomBefore = Boolean(castState?.room), room = Boolean(state?.room);
+    const before = castState, roomBefore = Boolean(before?.room), room = Boolean(state?.room);
     castState = state;
+    if (state) renderOnair();
+    // con enlace se muestra hasta que el primer aparato se conecta: después ya no hace falta y se esconde
+    if (!state || state.link !== before?.link) showOnair(Boolean(state?.link));
+    else if (state.viewers && !before.viewers && !onair.hidden) hideTimer = setTimeout(() => showOnair(false), 4000);
     $('.castOn').hidden = !state;
     $('#castBtn').classList.toggle('on', Boolean(state));
     $('#castBtn').textContent = state ? '📡 Transmitiendo' : '📡 Transmitir';
     $('.chatOn').hidden = $('#chatBtn').hidden = !room;
     if (!room) toggleChat(false);
-    if (castBox.classList.contains('open')) { renderCast('Se detuvo la transmisión.'); castFocus().focus(); }
     if (!room || roomBefore) return;
-    // recién abierta: el chat a la vista y el enlace listo para copiar
+    // recién abierta: el chat a la vista, al lado del enlace
     chatList.replaceChildren();
     addChat({ sistema: true, texto: 'Sala abierta. Copia el enlace en 📡 e invita a quien quieras: los que entren aparecen aquí.' });
     showPeople([], state.room.max);
     toggleChat(true);
-    openCast();
   });
 
   // Sala: cómo entran, cuántos pueden entrar y, si se quiere, una contraseña
@@ -718,7 +752,7 @@
     if (e.key === 'Escape' && modal) return closeModal();
     const dir = dirs[e.key]; if (!dir) return;
     if (e.target.matches('select, input:not([type=file]):not([type=color])') && (dir === 'left' || dir === 'right')) return;
-    const items = [...(modal ?? document).querySelectorAll(modal ? '.focusable' : 'header .focusable, main .focusable')].filter((el) => el.offsetParent);
+    const items = [...(modal ?? document).querySelectorAll(modal ? '.focusable' : 'header .focusable, main .focusable, #onair .focusable')].filter((el) => el.offsetParent);
     const rects = items.map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
     const cur = Math.max(0, items.indexOf(document.activeElement));
     e.preventDefault();
