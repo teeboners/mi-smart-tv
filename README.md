@@ -28,8 +28,8 @@ Si Google retira alguno, se baja la versión vigente de su catálogo.
 
 - **Apps oficiales:** Play Store, YouTube, YouTube Music, Spotify, Twitch y Kick. La primera vez se entra con una cuenta de Google y se instalan desde Play Store.
 - **Mis apps:** todo lo instalado. Con clic derecho: abrir, transmitir, forzar cierre, borrar datos o desinstalar.
-- **Transmitir:** cualquier app, en un Chromecast, una tele con Google Cast, un navegador de la red o una pantalla Miracast.
-- **Sala con chat:** un enlace temporal para ver lo mismo que tú, con chat, cupo y contraseña opcional. Se entra por tu propio internet (tu IP pública), por un enlace de Cloudflare o desde tu red.
+- **Transmitir:** cualquier app, en un Chromecast, una tele con Google Cast, una pantalla Miracast o cualquier navegador de la red (iPad, iPhone, Android, PC, otra tele). Desde el navegador también se maneja la TV: pausa, adelantar, pantalla completa, escribir y abrir otra app.
+- **Sala con chat:** un enlace temporal para ver lo mismo que tú, en cualquier navegador, con chat, cupo y contraseña opcional. Se entra por tu propio internet (tu IP pública), por un enlace de Cloudflare o desde tu red.
 - **Rendimiento:** RAM, núcleos, tarjeta gráfica y resolución que puede usar Android.
 - **Reiniciar Android:** si algo quedó trabado. No borra nada.
 
@@ -53,7 +53,9 @@ Si el PC ya tiene el SDK de Android con el emulador y la imagen `system-images;a
 | `preload.js`, `pantalla.js` | Dibujan la imagen de Android y la graban en vivo para transmitirla. |
 | `componentes.js` | Busca o descarga Android, crea la TV virtual y aplica el hardware elegido. |
 | `scrcpy.js` | Mouse, teclado y sonido, con el servidor de scrcpy incluido en `android/`. |
-| `cast.js`, `proto.js` | Busca receptores Google Cast, les habla y les entrega el video. |
+| `cast.js`, `proto.js` | Busca receptores Google Cast, les habla y les entrega el video. También sirve el enlace para navegadores. |
+| `tv.html` | La página del enlace: ver la TV y manejarla, en vertical y en horizontal. |
+| `navegador.js`, `reproductor.js` | El video para cualquier navegador: lo que entrega el PC y el reproductor que va dentro de las páginas. |
 | `sala.js`, `sala.html` | Sala con chat: entrada con cupo y contraseña, chat e imagen para cada invitado, y la página que abren. |
 | `router.js` | Sala por tu internet: la IP pública y el puerto abierto en el router con UPnP. |
 | `tunel.js` | Sala por un enlace de Cloudflare, con `cloudflared` (se baja la primera vez). |
