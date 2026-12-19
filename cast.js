@@ -1,10 +1,12 @@
 // Transmitir la TV a otro aparato de la red: busca receptores Google Cast (Chromecast, Google TV y teles que lo traen),
-// les pide abrir el video en vivo y se lo entrega por HTTP. El mismo enlace sirve en cualquier navegador.
+// les pide abrir el video en vivo y se lo entrega por HTTP. El mismo enlace, en cualquier navegador, abre una página para
+// verla y manejarla (tv.html).
 const crypto = require('node:crypto');
 const dgram = require('node:dgram');
 const http = require('node:http');
 const os = require('node:os');
 const tls = require('node:tls');
+const { loadPage, send, readJson, createViewers } = require('./navegador');
 const { num, bytes, parse } = require('./proto');
 
 // ---- Buscar receptores ----
@@ -142,16 +144,10 @@ function fixHeader(head) {
   return Buffer.concat([head.subarray(0, tracks + 4), size(fixed.length), fixed, head.subarray(end)]);
 }
 
-const PAGE = (code) => `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Mi Smart TV</title><body style="margin:0;background:#000;display:grid;place-items:center;height:100vh">
-<video id="v" playsinline controls hidden style="width:100vw;height:100vh"></video>
-<button onclick="v.hidden=false;v.src='/${code}/tv';v.play();this.remove()" style="font:600 22px system-ui;padding:20px 40px;border:0;border-radius:40px;background:#7c5cff;color:#fff">▶ Ver Mi Smart TV</button>`;
-
 const randomCode = (length) => Array.from(crypto.randomBytes(length), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 
-// Entrega el video a un aparato que mira: lo primero se junta hasta tener la cabecera completa (unos 230 bytes) para
-// corregirla, y al que se quedó pegado se le corta en vez de juntar video en memoria sin límite.
-function videoWriter(res, limit = 32e6) {
+// Para el Chromecast: lo primero se junta hasta tener la cabecera completa (unos 230 bytes) para corregirla.
+function matroskaWriter(res) {
   let head = Buffer.alloc(0);
   return (chunk) => {
     if (head) {
@@ -161,26 +157,36 @@ function videoWriter(res, limit = 32e6) {
       head = null;
     }
     res.write(chunk);
-    if (res.writableLength > limit) res.destroy();
   };
 }
 
-// Cada aparato que mira tiene un número; el código del enlace evita que cualquiera de la red entre sin que se lo den.
-async function serveTv({ onViewer, onLeave }) {
-  const code = randomCode(6);
-  const viewers = new Map();
-  let next = 1;
-  const server = http.createServer((req, res) => {
-    if (req.method === 'GET' && req.url === `/${code}`) {
-      res.writeHead(200, { 'Content-Type': 'text/html' });
-      return res.end(PAGE(code));
+// El código del enlace evita que cualquiera de la red entre sin que se lo den: quien lo tiene ve la TV y también la maneja.
+// remote: { input(events), apps(), open(pkg) }, lo que se puede hacer desde la página.
+async function serveTv({ onViewer, onLeave, remote }) {
+  const code = randomCode(6), page = loadPage('tv.html');
+  const viewers = createViewers({ onViewer, onLeave, piece: 250, limit: 4e6 });
+  const server = http.createServer(async (req, res) => {
+    const url = req.url.split('?')[0], path = url.slice(code.length + 2);
+    if (url !== `/${code}` && !url.startsWith(`/${code}/`)) return send(res, 404);
+    try {
+      switch (`${req.method} ${path}`) {
+        case 'GET ': return page(res);
+        case 'GET tv': return void viewers.stream(res, { 'Content-Type': 'video/x-matroska', 'Access-Control-Allow-Origin': '*' }, matroskaWriter(res), undefined, 32e6);
+        case 'GET apps': return send(res, 200, await remote.apps());
+        case 'POST mando': {
+          const events = await readJson(req, 16384);
+          if (!Array.isArray(events)) throw new Error('Pedido inválido.');
+          remote.input(events);
+          return send(res, 204);
+        }
+        case 'POST abrir':
+          await remote.open(String((await readJson(req)).pkg));
+          return send(res, 204);
+        default: return req.method === 'GET' && path.startsWith('tv/') ? void viewers.serve(res, path.slice(3)) : send(res, 404);
+      }
+    } catch (error) {
+      if (!res.headersSent && !res.destroyed) send(res, 400, { error: error.message });
     }
-    if (req.method !== 'GET' || req.url !== `/${code}/tv`) return res.writeHead(404).end();
-    const id = next++;
-    res.writeHead(200, { 'Content-Type': 'video/x-matroska', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
-    viewers.set(id, videoWriter(res));
-    res.on('close', () => { viewers.delete(id); onLeave(id, viewers.size); });
-    onViewer(id);
   });
   await new Promise((resolve, reject) => {
     // puerto fijo para que el enlace sea fácil de escribir; si está ocupado, cualquiera
@@ -189,8 +195,8 @@ async function serveTv({ onViewer, onLeave }) {
   });
   return {
     path: `:${server.address().port}/${code}`,
-    write: (id, chunk) => viewers.get(id)?.(chunk),
-    close() { server.close(); server.closeAllConnections(); },
+    write: viewers.write,
+    close() { viewers.close(); server.close(); setTimeout(() => server.closeAllConnections(), 500); },
   };
 }
 
@@ -201,4 +207,4 @@ const lanAddress = () => new Promise((resolve, reject) => {
   s.connect(53, '8.8.8.8', () => { resolve(s.address().address); s.close(); });
 });
 
-module.exports = { findDevices, castMessage, castReader, castTo, fixHeader, randomCode, videoWriter, serveTv, lanAddress };
+module.exports = { findDevices, castMessage, castReader, castTo, fixHeader, randomCode, serveTv, lanAddress };

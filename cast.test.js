@@ -34,12 +34,34 @@ test('la cabecera del video en vivo declara los cuadros por segundo y el atraso 
   assert.deepEqual(fixHeader(Buffer.from('otra cosa')), Buffer.from('otra cosa'));
 });
 
+test('desde el enlace se maneja la TV: solo con el código, en JSON y avisando lo que falla', async () => {
+  const got = [];
+  const tv = await serveTv({ onViewer() {}, onLeave() {}, remote: {
+    input: (events) => got.push(events), apps: async () => ({ apps: [{ pkg: 'a.b' }], open: false }),
+    async open(pkg) { if (pkg !== 'a.b') throw new Error('Paquete inválido'); got.push(pkg); },
+  } });
+  const post = (path, body, type = 'application/json') => fetch(`http://127.0.0.1${path}`, { method: 'POST', headers: { 'Content-Type': type }, body: JSON.stringify(body) });
+  const key = [{ t: 'key', code: 4 }];
+  try {
+    assert.equal((await post(`${tv.path}/mando`, key)).status, 204);
+    assert.equal((await post(`${tv.path}/abrir`, { pkg: 'a.b' })).status, 204);
+    assert.deepEqual(got, [key, 'a.b']);
+    assert.deepEqual(await (await fetch(`http://127.0.0.1${tv.path}/apps`)).json(), { apps: [{ pkg: 'a.b' }], open: false });
+    const failed = await post(`${tv.path}/abrir`, { pkg: 'x' });
+    assert.deepEqual([failed.status, await failed.json()], [400, { error: 'Paquete inválido' }]);
+    assert.equal((await post(`${tv.path}/mando`, { t: 'key' })).status, 400); // va en una lista
+    assert.equal((await post(`${tv.path}/mando`, key, 'text/plain')).status, 400); // lo que podría mandar otra página sin permiso
+    for (const path of [tv.path.replace(/\w+$/, 'otro12/mando'), `${tv.path}x/mando`, `${tv.path}/otra`]) assert.equal((await post(path, key)).status, 404, path);
+    assert.equal(got.length, 2);
+  } finally { tv.close(); }
+});
+
 test('el video solo se entrega con el código del enlace, y avisa quién llega y quién se va', async () => {
   const events = [];
   const tv = await serveTv({ onViewer: (id) => events.push(`llega ${id}`), onLeave: (id, left) => events.push(`se va ${id}, quedan ${left}`) });
   const base = `http://127.0.0.1${tv.path.match(/^:\d+/)[0]}`;
   try {
-    for (const url of ['/', '/tv', '/otro1/tv', `${tv.path.replace(/^:\d+/, '')}/otra`]) assert.equal((await fetch(base + url)).status, 404, url);
+    for (const url of ['/', '//', '/tv', '/otro1/tv', `${tv.path.replace(/^:\d+/, '')}/otra`]) assert.equal((await fetch(base + url)).status, 404, url);
     assert.match(await (await fetch(`http://127.0.0.1${tv.path}`)).text(), /Ver Mi Smart TV/);
     assert.deepEqual(events, []);
     const abort = new AbortController();

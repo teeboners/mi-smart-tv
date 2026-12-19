@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
 <title>Sala · Mi Smart TV</title>
 <style>
   :root { --accent: #7c5cff; --bg: #0b0d12; --fg: #f2f3f7; --muted: #9aa0b4; --tile: #1a1e29; --line: #262b3a; color-scheme: dark; }
@@ -24,11 +25,11 @@
   label { display: grid; gap: 6px; color: var(--muted); font-size: 14px; }
   .err { margin: 0; color: #ff8a8a; min-height: 1.45em; }
 
-  #room { height: 100%; display: grid; grid-template: auto 1fr / 1fr 340px; }
+  #room { height: 100%; height: 100dvh; display: grid; grid-template: auto 1fr / 1fr 340px; grid-template-columns: 1fr min(340px, 38vw); }
   #bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
   #delay { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   #stage { position: relative; min-height: 0; background: #000; }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; }
   #notice { position: absolute; left: 16px; right: 16px; bottom: 16px; margin: 0 auto; max-width: 520px; padding: 12px 16px;
             border-radius: 12px; background: #000d; display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; }
   #chat { display: grid; grid-template-rows: auto 1fr auto; min-height: 0; border-left: 1px solid var(--line); }
@@ -36,12 +37,13 @@
   #msgs { list-style: none; margin: 0; padding: 12px 14px; overflow-y: auto; display: grid; gap: 8px; align-content: start; overflow-wrap: anywhere; }
   #msgs .host { color: var(--accent); } #msgs .sys { color: var(--muted); font-size: 14px; }
   #send { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
-  @media (max-width: 800px) {
+  @media (orientation: portrait) {
     #room { grid-template: auto auto 1fr / 1fr; }
-    #bar { flex-wrap: wrap; }
-    #stage { aspect-ratio: 16 / 9; }
+    #bar { padding: 8px 12px; }
+    #stage { height: 56.25vw; }
     #chat { border-left: 0; }
   }
+  @media (max-width: 500px) { #bar { font-size: 14px; } #bar h1 { display: none; } #delay { margin: 0 auto 0 0; } #resync { padding: 9px 12px; white-space: nowrap; } }
 </style>
 </head>
 <body>
@@ -70,23 +72,15 @@
     <form id="send"><input name="texto" maxlength="500" placeholder="Escribe un mensaje…" autocomplete="off" aria-label="Mensaje"><button>Enviar</button></form>
   </aside>
 </div>
+<script src="reproductor.js"></script>
 <script>
-  const base = location.pathname.replace(/\/+$/, '');
   const $ = (s) => document.querySelector(s);
   const joinForm = $('#join form'), v = $('#v'), msgs = $('#msgs'), sendForm = $('#send');
-  // Safari (y todo navegador de iPhone) no reproduce este formato: ahí funciona solo el chat
-  const canPlay = v.canPlayType('video/x-matroska; codecs="avc1.640029, opus"') !== '';
 
-  async function api(path, body) {
-    const res = await fetch(base + path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'La sala no responde: puede que se haya cerrado.');
-    return data;
-  }
   function notice(text, button) {
     const box = $('#notice');
     box.hidden = !text;
-    box.replaceChildren(text);
+    box.textContent = text;
     if (button) box.append(Object.assign(document.createElement('button'), { type: 'button', textContent: button.label, onclick: button.run }));
   }
 
@@ -98,7 +92,7 @@
       if (info.yo) return enter(); // recargó la página: ya tenía su lugar
       $('#claveBox').hidden = !info.clave;
       joinForm.clave.required = info.clave;
-      joinForm.nombre.value = localStorage.getItem('nombre') ?? '';
+      joinForm.nombre.value = localStorage.getItem('nombre') || '';
       if (info.gente >= info.max) joinError('La sala está llena por ahora.');
       joinForm.nombre.focus();
     } catch (error) { joinError(error.message); }
@@ -118,8 +112,7 @@
     $('#room').hidden = false;
     openChat();
     measureClock();
-    if (canPlay) startVideo();
-    else notice('Este navegador no puede mostrar la imagen. Abre el enlace en Chrome o Edge; el chat sí funciona aquí.');
+    startVideo();
   }
 
   // ---- Chat ----
@@ -129,7 +122,7 @@
     events.onmessage = (e) => {
       const data = JSON.parse(e.data);
       if (data.tipo === 'hola') {
-        msgs.replaceChildren();
+        msgs.textContent = '';
         data.mensajes.forEach(addMessage);
         people(data.gente, data.max);
         if (data.inicio) gotStart(data.inicio);
@@ -186,57 +179,54 @@
   function gotStart({ t, n }) { if (n === nonce) start = t; }
 
   let retryTimer;
+  // si la imagen se corta (la red se trabó, el anfitrión reinició Android), se pide otra al día
+  const player = livePlayer(v, () => { if (!closed) retryTimer = setTimeout(startVideo, 2000); });
   function startVideo() {
     clearTimeout(retryTimer);
     nonce = Math.random().toString(36).slice(2);
     start = null;
-    v.src = `${base}/tv?n=${nonce}`;
-    play();
+    play(player.start(`${base}/tv/${nonce}`));
   }
-  function stopVideo() { clearTimeout(retryTimer); v.removeAttribute('src'); v.load(); }
-  async function play() {
-    try { await v.play(); } catch (error) {
-      if (error.name !== 'NotAllowedError') return; // otra imagen la reemplazó mientras empezaba
+  function stopVideo() { clearTimeout(retryTimer); player.stop(); }
+  async function play(started) {
+    try { await started; } catch (error) {
+      if (error.name === 'AbortError') return; // otra imagen la reemplazó mientras empezaba
+      if (error.name !== 'NotAllowedError') return notice(`${error.message} El chat sí funciona aquí.`);
       // al volver a la página sin hacer clic, el navegador solo deja empezar en silencio
       v.muted = true;
       v.play().catch(() => {});
       notice('El navegador empezó sin sonido.', { label: '🔊 Activar sonido', run() { v.muted = false; notice(''); } });
     }
   }
-  // si la imagen se corta (la red se trabó, el anfitrión reinició Android), se pide otra al día
-  const retry = () => { if (!closed && v.getAttribute('src')) { clearTimeout(retryTimer); retryTimer = setTimeout(startVideo, 2000); } };
-  v.addEventListener('error', retry);
-  v.addEventListener('ended', retry);
-  // Se mantiene LIVE s detrás de lo último que llegó: con menos, cualquier atraso de la red frena la imagen.
-  const LIVE = 0.3;
   // ms que va detrás de lo que ve el anfitrión; null mientras no se sabe
-  const behindHost = () => (start && clockReady ? hostNow() - start - v.currentTime * 1000 : null);
-  // Si lo que falta para el vivo ya llegó, salta (hay un cuadro completo por segundo: es casi inmediato). Si todavía
-  // viene en camino (tras una pausa larga o una red trabada), saltar no alcanza: pide una imagen nueva, ya al día.
+  const behindHost = () => (player.exact() && start && clockReady ? hostNow() - start - v.currentTime * 1000 : null);
+  // Si lo que falta para el vivo ya llegó, salta. Si todavía viene en camino (la red se trabó), saltar no alcanza: pide una
+  // imagen nueva, ya al día.
   let reloaded = 0;
   function catchUp() {
-    const edge = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0, lag = behindHost();
-    if (v.readyState < 3 || (lag !== null && lag - (edge - v.currentTime) * 1000 > 2000)) {
+    const lag = behindHost();
+    if (v.readyState < 3 || (lag !== null && lag - player.ahead() * 1000 > 2000)) {
       reloaded = Date.now();
       return startVideo();
     }
-    v.currentTime = edge - LIVE;
-    play();
+    player.resync();
+    if (v.paused) play(v.play());
   }
-  $('#resync').addEventListener('click', () => { if (!closed && canPlay) { measureClock(); catchUp(); } });
+  $('#resync').addEventListener('click', () => { if (!closed) { measureClock(); catchUp(); } });
 
-  // Para alcanzar el vivo acelera en proporción a lo atrasado (hasta 1,5×), sin saltos que se noten. Solo se pone al día
-  // de golpe si quedó muy atrás, y como mucho una vez cada 15 s: con una conexión que no da abasto no serviría de nada.
+  // El reproductor se mantiene al día solo con lo que llega. Si lo que llega ya viene muy atrasado pide una imagen nueva, y
+  // como mucho una vez cada 15 s: con una conexión que no da abasto no serviría de nada.
   const ms = (n) => (n < 1000 ? `${Math.max(0, Math.round(n))} ms` : `${(n / 1000).toLocaleString('es', { maximumFractionDigits: 1 })} s`);
   setInterval(() => {
-    const delay = $('#delay');
-    if (!v.getAttribute('src')) return void (delay.textContent = '');
-    if (v.paused) return void (delay.textContent = '⏸ En pausa');
-    if (v.seeking || v.readyState < 3 || !v.buffered.length) return void (delay.textContent = '⏳ Cargando la imagen…');
-    const late = v.buffered.end(v.buffered.length - 1) - v.currentTime - LIVE, lag = behindHost();
-    if ((late > 3 || lag > 4000) && Date.now() - reloaded > 15000) catchUp();
-    else v.playbackRate = late > 0.2 ? Math.min(1.5, 1 + late / 2) : late < -0.15 ? 0.95 : 1;
-    delay.textContent = lag === null ? '⏱ Midiendo…' : `⏱ ${ms(lag)} detrás del anfitrión`;
+    const delay = $('#delay'), lag = behindHost();
+    if (!player.on()) delay.textContent = '';
+    else if (v.paused) delay.textContent = '⏸ En pausa';
+    else if (v.readyState < 3) delay.textContent = '⏳ Cargando la imagen…';
+    else if (lag === null) delay.textContent = player.exact() ? '⏱ Midiendo…' : '⏱ Unos 5 s detrás del anfitrión';
+    else {
+      delay.textContent = `⏱ ${ms(lag)} detrás del anfitrión`;
+      if (lag > 4000 && Date.now() - reloaded > 15000) catchUp();
+    }
   }, 250);
 
   load();

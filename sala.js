@@ -1,23 +1,14 @@
 // Sala por internet: la imagen de la TV y un chat, para quien tenga el enlace (y la contraseña, si se puso). Este PC la
 // sirve solo hacia adentro (127.0.0.1): de afuera se llega por el túnel de tunel.js, que se cierra junto con la sala.
 const crypto = require('node:crypto');
-const fs = require('node:fs');
 const http = require('node:http');
-const path = require('node:path');
-const { randomCode, videoWriter } = require('./cast');
+const { randomCode } = require('./cast');
+const { BASE, loadPage, send, readJson, VIDEO_DELAY, createViewers } = require('./navegador');
 
 // cada persona tiene su propia grabación: más que esto pesa en el procesador y en la subida de internet del PC
 const MAX_PEOPLE = 10;
-const LIMITS = { name: 24, text: 500, password: 64, body: 4096, history: 100 };
+const LIMITS = { name: 24, text: 500, password: 64, history: 100 };
 const TRIES = 5; // contraseñas equivocadas seguidas antes de esperar un minuto
-
-const PAGE = fs.readFileSync(path.join(__dirname, 'sala.html'));
-// Solo corre el script de la página tal cual es: un mensaje con HTML adentro no podría ejecutar nada. El navegador saca
-// la firma con los saltos de línea como \n, aunque el archivo los tenga como \r\n (git en Windows los cambia).
-const SCRIPT = crypto.createHash('sha256').update(PAGE.toString().match(/<script>([\s\S]*?)<\/script>/)[1].replace(/\r\n?/g, '\n')).digest('base64');
-const CSP = `default-src 'none'; script-src 'sha256-${SCRIPT}'; style-src 'unsafe-inline'; connect-src 'self'; media-src 'self'; `
-  + "img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const BASE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
 // Sin caracteres de control ni de cambio de dirección (los que dan vuelta el texto) y sin espacios de más; null si
 // queda vacío o se pasa del largo.
@@ -29,37 +20,25 @@ function clean(value, max) {
 const digest = (text) => crypto.createHash('sha256').update(String(text)).digest();
 const samePassword = (a, b) => crypto.timingSafeEqual(digest(a), digest(b));
 
-function send(res, status, data) {
-  res.writeHead(status, { ...BASE, ...(data && { 'Content-Type': 'application/json' }) });
-  res.end(data && JSON.stringify(data));
-}
-// solo JSON: un formulario de otra página no puede mandarlo sin que el navegador pregunte antes
-function readJson(req) {
-  return new Promise((resolve, reject) => {
-    if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) return reject(new Error('Pedido inválido.'));
-    const chunks = [];
-    let size = 0;
-    req.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > LIMITS.body) { reject(new Error('Pedido demasiado largo.')); req.destroy(); } else chunks.push(chunk);
-    });
-    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks)) ?? {}); } catch { reject(new Error('Pedido inválido.')); } });
-    req.on('error', reject);
-  });
-}
-
-// max: personas que pueden estar a la vez, sin contar al anfitrión. onViewer/onLeave/write funcionan como en serveTv,
-// con una imagen por persona. onEvent recibe lo mismo que el chat de los que miran, para mostrarlo en la TV.
+// max: personas que pueden estar a la vez, sin contar al anfitrión. onViewer y onLeave: los de createViewers, con una
+// imagen por persona. onEvent recibe lo mismo que el chat de los que miran, para mostrarlo en la TV.
 // grace: un corte breve (cambio de wifi) no saca a nadie, porque el chat se reconecta solo.
 // host y port: dónde escucha. proxied: se entra solo por el túnel de Cloudflare (con https, y la IP de quien entra viene
 // en un encabezado); sin túnel, ese encabezado lo podría inventar cualquiera y la conexión es http, sin cifrar.
 async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () => {}, grace = 10000, host = '127.0.0.1', port = 0, proxied = false }) {
-  const code = randomCode(12);
+  const code = randomCode(12), page = loadPage('sala.html');
   const members = new Map(); // clave de la cookie → { name, streams, video, gone, last }
-  const viewers = new Map(); // número de imagen → { member, write }
+  const watching = new Map(); // número de imagen → quién la mira
   const history = [];
   const tries = new Map(); // IP → contraseñas equivocadas
-  let next = 1, open = true;
+  let open = true;
+  // por internet, 8 MB (unos 16 s) sin salir es una conexión trabada
+  const viewers = createViewers({ onViewer, piece: 333, limit: 8e6, onLeave(id, left) {
+    const m = watching.get(id);
+    watching.delete(id);
+    if (m?.video?.id === id) m.video = null;
+    onLeave(id, left);
+  } });
 
   const people = () => [...members.values()].map((m) => m.name);
   const event = (res, data) => res.write(`data: ${JSON.stringify(data)}\n\n`);
@@ -79,7 +58,7 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
     if (!m) return;
     members.delete(token);
     clearTimeout(m.gone);
-    m.video?.res.destroy();
+    m.video?.stop();
     for (const res of m.streams) res.end();
     announce(`${m.name} salió`);
   }
@@ -135,40 +114,30 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
   }
 
   // una imagen por persona: la nueva (otra pestaña o «Resincronizar») reemplaza a la anterior.
-  // n lo elige la página y vuelve con la hora de inicio, para no confundirla con la de una imagen anterior
-  function video(res, m, n) {
-    m.video?.res.destroy();
-    const id = next++, v = { id, res, n: String(n ?? '').slice(0, 32), t: null };
-    m.video = v;
-    res.writeHead(200, { ...BASE, 'Content-Type': 'video/x-matroska' });
-    res.flushHeaders(); // sin esperar el primer trozo de video: el navegador y Cloudflare saben enseguida que va a llegar
-    // por internet, 8 MB (unos 16 s) sin salir es una conexión trabada: se corta y la página pide otra al día
-    viewers.set(id, { member: m, write: videoWriter(res, 8e6) });
-    res.on('close', () => {
-      viewers.delete(id);
-      if (m.video === v) m.video = null;
-      onLeave(id, viewers.size);
-    });
-    onViewer(id);
+  // n (lo primero del nombre) lo elige la página y vuelve con la hora de inicio, para no confundirla con la de una imagen anterior
+  function video(res, m, name) {
+    const [n] = name.split(/[./]/);
+    if (m.video && m.video.n !== n) m.video.stop();
+    const v = viewers.serve(res, name);
+    if (!v) return; // un archivo más de la que ya mira, en HLS
+    m.video = { ...v, n, t: null };
+    watching.set(v.id, m);
   }
 
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://sala');
-    const [, room, action = ''] = url.pathname.match(/^\/(\w+)(?:\/(\w+))?$/) ?? [];
-    if (!open || room !== code) return send(res, 404);
+    const [, room, action = '', file] = req.url.split('?')[0].match(/^\/(\w+)(?:\/(\w+)(?:\/([\w./]+))?)?$/) ?? [];
+    if (!open || room !== code || (file && action !== 'tv')) return send(res, 404);
     const token = req.headers.cookie?.match(/(?:^|;\s*)sala=([\w-]+)/)?.[1];
     const me = token ? members.get(token) : undefined;
     try {
       switch (`${req.method} ${action}`) {
-        case 'GET ':
-          res.writeHead(200, { ...BASE, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP });
-          return res.end(PAGE);
+        case 'GET ': return page(res);
         case 'GET info': return send(res, 200, { clave: Boolean(password), max, gente: members.size, yo: me?.name ?? null });
         case 'GET hora': return send(res, 200, { ahora: Date.now() });
         case 'POST entrar': return await join(req, res, me);
         case 'GET chat': return me ? chat(res, token, me) : send(res, 401, { error: 'Entra a la sala primero.' });
         case 'POST chat': return me ? await say(req, res, me) : send(res, 401, { error: 'Ya no estás en la sala: vuelve a entrar.' });
-        case 'GET tv': return me ? video(res, me, url.searchParams.get('n')) : send(res, 401);
+        case 'GET tv': return me && file ? video(res, me, file) : send(res, me ? 404 : 401);
         default: return send(res, 404);
       }
     } catch (error) {
@@ -183,13 +152,14 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
   return {
     code,
     port: server.address().port,
-    write: (id, chunk) => viewers.get(id)?.write(chunk),
-    // la grabación de esta imagen empezó a las t (hora del PC): con eso la página calcula cuánto va detrás
+    write: viewers.write,
+    // La grabación de esta imagen empezó a las t (hora del PC): con eso la página calcula cuánto va detrás. La imagen va
+    // atrasada para calzar con el sonido: su segundo 0 es de un poco antes.
     started(id, t) {
-      const v = viewers.get(id)?.member.video;
-      if (v?.id !== id) return;
-      v.t = t;
-      for (const res of viewers.get(id).member.streams) event(res, { tipo: 'inicio', t, n: v.n });
+      const m = watching.get(id);
+      if (m?.video?.id !== id) return;
+      m.video.t = t - VIDEO_DELAY * 1000;
+      for (const res of m.streams) event(res, { tipo: 'inicio', t: m.video.t, n: m.video.n });
     },
     say(text) {
       const texto = clean(text, LIMITS.text);
@@ -202,10 +172,11 @@ async function serveRoom({ max, password = '', onViewer, onLeave, onEvent = () =
       clearInterval(beat);
       for (const m of members.values()) {
         clearTimeout(m.gone);
-        m.video?.res.destroy();
         for (const res of m.streams) { event(res, { tipo: 'cerrada' }); res.end(); }
+        m.video?.stop();
       }
       members.clear();
+      viewers.close();
       server.close();
       setTimeout(() => server.closeAllConnections(), 500);
     },

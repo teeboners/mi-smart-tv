@@ -78,7 +78,8 @@ function openImage({ port, token, file: base, height }, onFrame, onEnd) {
   return stop;
 }
 
-// H.264 hasta 1080p30 (nivel 4.1): lo reproducen todos los Chromecast, también los primeros
+// H.264 hasta 1080p30 (nivel 4.1): lo reproducen todos los Chromecast, también los primeros. Los navegadores piden MP4
+// (navegador.js).
 const CAST_TYPE = 'video/x-matroska;codecs=avc1.640029,opus';
 
 // Sonido que llega de Android en crudo (48 kHz, estéreo, 16 bits), convertido en una pista para grabar.
@@ -112,6 +113,7 @@ function audioTrack() {
 // Une todo con el proceso principal: mostrar u ocultar Android, y una grabación en vivo por cada aparato que mira.
 function attachScreen(ipc, getCanvas) {
   let conn = null, stopImage = null, visible = false, last = null, audio = null, repaint = null;
+  let waiting = []; // grabaciones que esperan el primer cuadro
   const recorders = new Map();
 
   function draw(image) {
@@ -119,6 +121,9 @@ function attachScreen(ipc, getCanvas) {
     if (canvas.width !== image.width || canvas.height !== image.height) { canvas.width = image.width; canvas.height = image.height; }
     canvas.getContext('2d', { alpha: false }).putImageData(image, 0, 0);
     last = image;
+    const ready = waiting;
+    waiting = [];
+    ready.forEach((begin) => begin());
   }
   // la imagen se recibe mientras alguien mira, aquí o en otro aparato
   function sync() {
@@ -134,7 +139,7 @@ function attachScreen(ipc, getCanvas) {
     if (!stopImage) { const canvas = getCanvas(); canvas.width = canvas.width; } // que la próxima app no parta con el último cuadro de esta
   });
 
-  // options: lo que cambia del grabador para este aparato (en la sala, menos bitrate y un cuadro completo por segundo)
+  // options: lo que cambia del grabador para este aparato (el formato y cada cuánto va un cuadro completo; en la sala, también el bitrate)
   ipc.on('cast:viewer', (_e, id, c, options) => {
     conn = c;
     audio ??= audioTrack();
@@ -143,13 +148,20 @@ function attachScreen(ipc, getCanvas) {
       { mimeType: CAST_TYPE, videoBitsPerSecond: 8e6, audioBitsPerSecond: 160e3, ...options });
     let queue = Promise.resolve(); // en orden: cada trozo se lee por separado
     rec.ondataavailable = (e) => { queue = queue.then(async () => ipc.send('cast:chunk', id, new Uint8Array(await e.data.arrayBuffer()))); };
-    // El segundo 0 de esta imagen, en la hora del PC: la sala calcula con eso cuánto va detrás cada uno. Se toma al
-    // pedir la grabación y no en «start», que Chromium dispara recién con el primer trozo ya comprimido.
-    const startedAt = Date.now();
-    rec.start(100);
-    ipc.send('cast:started', id, startedAt);
     recorders.set(id, rec);
     sync();
+    // Parte con un cuadro a mano: en el MP4 la imagen y el sonido empiezan los dos de 0, y si el primero demorara quedarían corridos.
+    const begin = () => {
+      if (recorders.get(id) !== rec) return; // se fue antes de empezar
+      // El segundo 0 de esta imagen, en la hora del PC: la sala calcula con eso cuánto va detrás cada uno. Se toma al
+      // pedir la grabación y no en «start», que Chromium dispara recién con el primer trozo ya comprimido.
+      const startedAt = Date.now();
+      rec.start(100);
+      ipc.send('cast:started', id, startedAt);
+      draw(last);
+    };
+    if (last) begin();
+    else waiting.push(begin);
     // con la pantalla quieta Android no manda cuadros y el otro aparato se quedaría cargando: se repite el último
     repaint ??= setInterval(() => last && draw(last), 100);
   });

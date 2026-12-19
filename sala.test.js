@@ -70,7 +70,8 @@ test('solo se entra con el código, un nombre y la contraseña, y hasta llenar l
     assert.deepEqual([again.status, await again.json()], [200, { nombre: 'Ana' }]);
     assert.equal((await (await call('/info', { cookie: ana.cookie })).json()).yo, 'Ana');
 
-    for (const path of ['/chat', '/tv']) assert.equal((await call(path)).status, 401, path);
+    for (const path of ['/chat', '/tv', '/tv/abc.mp4', '/tv/abc/tv.m3u8']) assert.equal((await call(path)).status, 401, path);
+    for (const path of ['/tv', '/tv/', '/tv/abc.mkv']) assert.equal((await call(path, { cookie: ana.cookie })).status, 404, path);
     assert.equal((await call('/chat', { body: { texto: 'hola' } })).status, 401);
     // solo JSON: un formulario de otra página no puede mandar mensajes
     const form = await fetch(`${base}/chat`, { method: 'POST', headers: { Cookie: ana.cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'texto=hola' });
@@ -140,23 +141,26 @@ test('cada persona ve una sola imagen: la nueva reemplaza a la anterior y su hor
     const ana = await join('Ana');
     const anaChat = listen(await call('/chat', { cookie: ana.cookie }));
     await anaChat();
-    const first = await call('/tv?n=abc', { cookie: ana.cookie });
-    assert.equal(first.headers.get('content-type'), 'video/x-matroska');
+    const first = await call('/tv/abc.mp4', { cookie: ana.cookie });
+    assert.equal(first.headers.get('content-type'), 'video/mp4');
     assert.deepEqual(viewers, [1]);
-    room.write(1, Buffer.alloc(2000, 7)); // sin pistas que corregir: pasa tal cual
+    const part = Buffer.concat([Buffer.from('000007d0', 'hex'), Buffer.from('mdat'), Buffer.alloc(1992, 7)]);
+    room.write(1, part.subarray(0, 900)); // a medias no se manda
+    room.write(1, part.subarray(900));
     room.write(99, Buffer.from('a nadie'));
     const firstReader = first.body.getReader();
     assert.equal((await firstReader.read()).value.length, 2000);
     room.started(1, 1797400000123);
-    assert.deepEqual(await anaChat(), { tipo: 'inicio', t: 1797400000123, n: 'abc' });
+    // la imagen va 90 ms atrasada para calzar con el sonido: su segundo 0 es de antes
+    assert.deepEqual(await anaChat(), { tipo: 'inicio', t: 1797400000033, n: 'abc' });
 
-    await call('/tv?n=def', { cookie: ana.cookie }); // «Resincronizar»
+    await call('/tv/def.mp4', { cookie: ana.cookie }); // «Resincronizar»
     await assert.rejects(async () => { while (!(await firstReader.read()).done); }); // la anterior se cortó
     while (!left.length) await wait(5);
     assert.deepEqual([viewers, left], [[1, 2], [1]]);
     room.started(1, 5); // la hora de la imagen vieja ya no cuenta
     room.started(2, 1797400009999);
-    assert.deepEqual(await anaChat(), { tipo: 'inicio', t: 1797400009999, n: 'def' });
+    assert.deepEqual(await anaChat(), { tipo: 'inicio', t: 1797400009909, n: 'def' });
   } finally { room.close(); }
 });
 

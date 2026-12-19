@@ -83,6 +83,9 @@ ipcMain.on('android:lost', () => {
 
 // barra de la app: Atrás y flechas van a Android; «Volver a la TV» deja la app abierta y «Cerrar app» la detiene
 const ANDROID_KEYS = { back: 4, up: 19, down: 20, left: 21, right: 22, ok: 23 };
+// teclas que puede apretar el aparato que mira por el enlace: las de la barra, las de escribir y las de reproducir. Las
+// demás no: apagar la pantalla, por ejemplo, dejaría la TV en negro
+const REMOTE_KEYS = new Set([...Object.values(ANDROID_KEYS), 66, 67, 112, 122, 123, 92, 93, 85, 89, 90, 126, 127]);
 ipcMain.handle('android:action', async (_e, k) => {
   if (Object.hasOwn(ANDROID_KEYS, k)) return view?.control?.key(ANDROID_KEYS[k]);
   if (k === 'kill') {
@@ -284,14 +287,16 @@ async function launchPackage(pkg, store) {
 ipcMain.handle('win:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
 ipcMain.handle('app:quit', () => win.close());
 // store: es una app oficial; si no está instalada, se abre su página en Play Store
-ipcMain.handle('android:launch', (_e, pkg, store) => {
+async function openApp(pkg, store) {
   if (!/^[\w.]+$/.test(pkg)) throw new Error('Paquete inválido');
   return launchPackage(pkg, store === true);
-});
+}
+ipcMain.handle('android:launch', (_e, pkg, store) => openApp(pkg, store));
 
 // La última lista queda guardada para mostrar las apps apenas abre la TV, mientras Android enciende
 const APPS_FILE = path.join(app.getPath('userData'), 'apps.json');
-ipcMain.handle('android:savedApps', () => { try { return JSON.parse(fs.readFileSync(APPS_FILE, 'utf8')); } catch { return null; } });
+const savedApps = () => { try { return JSON.parse(fs.readFileSync(APPS_FILE, 'utf8')); } catch { return null; } };
+ipcMain.handle('android:savedApps', savedApps);
 ipcMain.handle('android:apps', async () => {
   if (!(await isBooted())) return null; // Android apagado: no es lo mismo que no tener apps
   await adbArgs(['push', OWN_APK, '/data/local/tmp/mismarttv.apk']);
@@ -322,9 +327,8 @@ ipcMain.handle('android:appAction', async (_e, pkg, action) => {
 
 // ---- Transmitir a otro aparato ----
 
-// En la sala se sube por internet una imagen por persona: 4 Mb/s. Y un cuadro completo por segundo, para que ponerse al
-// día no deje la imagen congelada esperando el siguiente (el grabador los pone cada 3,3 s).
-const ROOM_VIDEO = { videoBitsPerSecond: 4e6, videoKeyFrameIntervalDuration: 1000 };
+// en la sala se sube por internet una imagen por persona: 4 Mb/s
+const ROOM_VIDEO = { videoBitsPerSecond: 4e6 };
 
 // Una sala se comparte de tres formas (way): por tu internet (ip), por un enlace de Cloudflare (url) o en tu red (lan).
 // Por ip y lan escucha en un puerto fijo, para que el que se abrió a mano en el router sirva para todas las salas; por url
@@ -359,36 +363,61 @@ async function shareRoom({ code, port }, way, onCut) {
   return { link: `http://${ip}:${ROOM_PORT}/${code}`, notes, close: opened?.close };
 }
 
+let casting = null; // { name, link, room, server, viewers, audio, both, control, receiver, awake, share }
+const showCast = () => send('cast:state', casting && { name: casting.name, link: casting.link, room: casting.room, viewers: casting.viewers.size, both: casting.both });
+
+// both: el sonido sale allá y también en el PC; si no, solo allá
+function startSound(c) {
+  let first = true;
+  return startAudio({ adb: adbArgs, adbSpawn, dup: c.both, onPcm(pcm) {
+    // esta salida tiene su propio volumen (parte en 3 de 15) y Android recién se cambia a ella al empezar a mandar sonido
+    if (first) adbQuick(['shell', FULL_VOLUME]).catch(() => {});
+    first = false;
+    send('cast:audio', pcm);
+  } }).catch((error) => { toast(`⚠️ Se transmite sin sonido: ${error.message}`); return null; });
+}
+
 // Sirve para cualquier app: manda lo que se ve y se oye en Android. Cada aparato que mira pide el video por su cuenta;
-// mientras haya alguno, el sonido sale allá y no en el PC (en la sala, en los dos lados: el anfitrión mira con los demás).
+// mientras haya alguno, el sonido sale allá y no en el PC, salvo que se pida en los dos lados (en la sala va siempre así: el
+// anfitrión mira con los demás).
 // room: { max, password, way } para una sala, con chat; sin room, el video es para la red de la casa.
-let casting = null; // { name, server, receiver, audio, awake, share }
 async function openCast(name, ip, room) {
   await startAndroid();
   // la sala por url escucha solo dentro del PC; la de tu internet abre a cualquier dirección solo su puerto
   if (!room || room.way === 'lan') await allowInFirewall(process.execPath);
   if (room?.way === 'ip') await allowInFirewall(process.execPath, ROOM_PORT);
   if (room) stopCast(); // la de antes suelta el puerto fijo antes de abrir la nueva
-  const c = { name };
+  const c = { name, viewers: new Set(), both: Boolean(room) };
   const viewers = {
-    onViewer(id) {
-      send('cast:viewer', id, imageSource(), room && ROOM_VIDEO);
-      let first = true;
-      c.audio ??= startAudio({ adb: adbArgs, adbSpawn, dup: Boolean(room), onPcm(pcm) {
-        // esta salida tiene su propio volumen (parte en 3 de 15) y Android recién se cambia a ella al empezar a mandar sonido
-        if (first) adbQuick(['shell', FULL_VOLUME]).catch(() => {});
-        first = false;
-        send('cast:audio', pcm);
-      } }).catch((error) => { toast(`⚠️ Se transmite sin sonido: ${error.message}`); return null; });
+    onViewer(id, options) {
+      c.viewers.add(id);
+      send('cast:viewer', id, imageSource(), { ...options, ...(room && ROOM_VIDEO) });
+      c.audio ??= startSound(c);
+      if (casting === c) showCast();
     },
     onLeave(id, left) {
+      c.viewers.delete(id);
       send('cast:viewer-left', id);
+      if (casting === c) showCast();
       if (left) return;
       c.audio?.then((audio) => audio?.stop());
       c.audio = null;
     },
   };
-  if (!room) c.server = await serveTv(viewers);
+  // Con el enlace de la casa también se maneja la TV (en la sala no: los invitados solo miran). Tiene su propia conexión con
+  // Android, porque en el PC se puede estar en el menú.
+  const remote = {
+    input(events) {
+      c.control ??= startControl({ adb: adbArgs, adbSpawn, onEnd: () => { c.control = null; } }).catch(() => { c.control = null; });
+      c.control.then((control) => { for (const ev of events) if (ev?.t !== 'key' || REMOTE_KEYS.has(ev.code)) control?.input(ev); });
+    },
+    async apps() {
+      const [top, home] = await Promise.all([topActivity(), homePackage()]);
+      return { apps: savedApps() ?? [], open: !top.includes(`${home}/`) };
+    },
+    async open(pkg) { await openApp(pkg); send('android:app', pkg); },
+  };
+  if (!room) c.server = await serveTv({ ...viewers, remote });
   else {
     const url = room.way === 'url';
     c.server = await serveRoom({ max: room.max, password: room.password, ...viewers, onEvent: (event) => send('room:event', event),
@@ -403,10 +432,9 @@ async function openCast(name, ip, room) {
   stopCast(); // una transmisión a la vez: la nueva reemplaza a la anterior
   c.awake = powerSaveBlocker.start('prevent-app-suspension');
   casting = c;
-  send('cast:state', {
-    name, link: room ? c.share.link : ip && `http://${ip}${c.server.path}`,
-    room: room && { max: room.max, password: Boolean(room.password), way: room.way, notes: c.share.notes },
-  });
+  c.link = room ? c.share.link : ip && `http://${ip}${c.server.path}`;
+  c.room = room && { max: room.max, password: Boolean(room.password), way: room.way, notes: c.share.notes };
+  showCast();
   return c;
 }
 function stopCast(why) {
@@ -415,11 +443,12 @@ function stopCast(why) {
   casting = null;
   powerSaveBlocker.stop(c.awake);
   c.receiver?.stop();
+  c.control?.then((control) => control?.stop());
   c.server.close();
   // medio segundo para que a los de la sala les llegue «se cerró»; al apagar la TV no se espera, o quedaría abierto
   if (closing) c.share?.close?.();
   else setTimeout(() => c.share?.close?.(), 500);
-  send('cast:state', null);
+  showCast();
   if (why) toast(`📡 ${c.name}: ${why}`);
 }
 ipcMain.handle('cast:devices', () => findDevices());
@@ -438,6 +467,16 @@ ipcMain.handle('cast:start', async (_e, { host, name }) => {
 // por enlace: lo abre cualquier navegador de la red
 ipcMain.handle('cast:link', async () => { await openCast('el enlace', await lanAddress()); });
 ipcMain.handle('cast:stop', () => stopCast());
+// que suene también en el PC, o solo allá: Android lo captura de otra forma, así que se le vuelve a pedir
+ipcMain.handle('cast:both', async () => {
+  const c = casting;
+  if (!c) return;
+  c.both = !c.both;
+  showCast();
+  const before = c.audio;
+  (await before)?.stop();
+  if (before && c.audio === before) c.audio = startSound(c);
+});
 ipcMain.on('cast:chunk', (_e, id, data) => casting?.server.write(id, data));
 ipcMain.on('cast:started', (_e, id, time) => casting?.server.started?.(id, Number(time)));
 
